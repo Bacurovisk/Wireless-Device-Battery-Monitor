@@ -234,7 +234,7 @@ impl Dash {
             .iter()
             .map(|(s, _)| {
                 let mut points = h.series(&s.key);
-                let stats = stats::compute(history::recent(&points), None);
+                let stats = stats::compute(&points, None);
                 // The last reading before the day is the level the day starts with.
                 points.drain(..points.partition_point(|p| p.t < from).saturating_sub(1));
                 (s.key.clone(), Day { points, stats })

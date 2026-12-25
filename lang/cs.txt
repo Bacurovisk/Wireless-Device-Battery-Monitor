@@ -11,7 +11,6 @@
 24 hours = 24 hodin
 3 days = 3 dny
 30 days = 30 dní
-1 year = 1 rok
 Don't read this device = Nečíst toto zařízení
 Stop reading {name}?\n\nIt disappears from BatteryHub, with everything else on the same receiver. You can bring it back under "{page}" in the settings. = Přestat číst {name}?\n\nZmizí z BatteryHubu i se vším ostatním na stejném přijímači. Vrátit je můžete v nastavení v části „{page}“.
 Devices turned off = Vypnutá zařízení

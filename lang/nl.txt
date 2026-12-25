@@ -11,7 +11,6 @@
 24 hours = 24 uur
 3 days = 3 dagen
 30 days = 30 dagen
-1 year = 1 jaar
 Don't read this device = Dit apparaat niet uitlezen
 Stop reading {name}?\n\nIt disappears from BatteryHub, with everything else on the same receiver. You can bring it back under "{page}" in the settings. = {name} niet meer uitlezen?\n\nHet verdwijnt uit BatteryHub, samen met al het andere op dezelfde ontvanger. Je kunt het terughalen onder "{page}" in de instellingen.
 Devices turned off = Uitgeschakelde apparaten

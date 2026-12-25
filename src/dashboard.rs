@@ -295,8 +295,8 @@ pub const MOUSE_TAB: u8 = 3;
 const SECTIONS: [(usize, &str, char); 3] =
     [(BATTERY_TAB, n_("Battery"), '\u{E83F}'), (HISTORY_TAB, n_("History"), '\u{E81C}'), (MOUSE_TAB as usize, n_("Configure"), '\u{E9E9}')];
 /// The periods of the History section.
-const RANGES: [(&str, u64); 5] =
-    [(n_("24 hours"), 24 * 3600), (n_("3 days"), 3 * 24 * 3600), (n_("7 days"), 7 * 24 * 3600), (n_("30 days"), 30 * 24 * 3600), (n_("1 year"), history::KEEP_SECS)];
+const RANGES: [(&str, u64); 4] =
+    [(n_("24 hours"), 24 * 3600), (n_("3 days"), 3 * 24 * 3600), (n_("7 days"), 7 * 24 * 3600), (n_("30 days"), history::KEEP_SECS)];
 const ID_TAB: u32 = 1; // + section number
 const ID_RANGE: u32 = 10; // + range
 const ID_RENAME: u32 = 20;
@@ -1607,8 +1607,6 @@ struct Dash {
     series_l: Vec<Point>,
     series_r: Vec<Point>,
     stats: Stats,
-    /// Every session kept, on battery and on power; `stats` covers the last 30 days.
-    sessions_kept: [Vec<stats::Session>; 2],
     tab: usize,
     /// History: the chosen period and the opened list (Some(true): sessions on power).
     range: usize,
@@ -1732,7 +1730,6 @@ impl Dash {
             series_l: Vec::new(),
             series_r: Vec::new(),
             stats: Stats::default(),
-            sessions_kept: Default::default(),
             tab,
             range: 1,
             sessions_open: None,
@@ -1818,9 +1815,7 @@ impl Dash {
 
     fn recompute(&mut self) {
         let current = self.status.has_live_state().then_some((self.status.percent, self.status.charging && !self.status.is_full()));
-        self.stats = stats::compute(history::recent(&self.series), current);
-        let all = stats::compute(&self.series, None);
-        self.sessions_kept = [all.discharges, all.charges];
+        self.stats = stats::compute(&self.series, current);
         self.dirty = true;
     }
 

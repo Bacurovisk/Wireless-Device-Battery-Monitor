@@ -45,7 +45,6 @@ Fixes for what you reported after 3.0, new devices and what you asked for. Thank
 
 ### Added
 
-- **A year of battery history** instead of 30 days, with a *1 year* chart. Statistics and the time left still come from the last 30 days.
 - **A dashed line in the charts** across the time when nothing was measured.
 - **Choose the install folder:** *Change folder...* in the setup, or `/DIR=D:\Apps` on the command line (#1291). An installed BatteryHub stays where it is when it updates.
 - **Don't read this device:** a switch at the bottom of the device's settings that makes BatteryHub leave it alone, e.g. a keyboard that wakes up or drops keys each time it is asked (#1151). It works for a receiver, a cable and Bluetooth. *Settings* → *My devices* lists what is turned off, to bring it back with one click.

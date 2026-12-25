@@ -16,7 +16,6 @@
 24 hours = 24 de ore
 3 days = 3 zile
 30 days = 30 de zile
-1 year = 1 an
 Don't read this device = Nu citi acest dispozitiv
 Stop reading {name}?\n\nIt disappears from BatteryHub, with everything else on the same receiver. You can bring it back under "{page}" in the settings. = Nu se mai citește {name}?\n\nDispare din BatteryHub, împreună cu tot ce folosește același receptor. Îl poți readuce din „{page}”, în setări.
 Devices turned off = Dispozitive dezactivate

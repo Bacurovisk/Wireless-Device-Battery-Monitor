@@ -11,7 +11,6 @@
 24 hours = 24 ore
 3 days = 3 giorni
 30 days = 30 giorni
-1 year = 1 anno
 Don't read this device = Non leggere questo dispositivo
 Stop reading {name}?\n\nIt disappears from BatteryHub, with everything else on the same receiver. You can bring it back under "{page}" in the settings. = Non leggere più {name}?\n\nScompare da BatteryHub, con tutto il resto sullo stesso ricevitore. Puoi ripristinarlo in "{page}" nelle impostazioni.
 Devices turned off = Dispositivi disattivati

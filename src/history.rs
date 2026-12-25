@@ -1,4 +1,4 @@
-//! Battery levels of the last year, per device: the hover card's chart (last 24 hours), the
+//! Battery levels of the last 30 days, per device: the hover card's chart (last 24 hours), the
 //! dashboard and the statistics.
 //!
 //! Only real readings are stored. A reading is stored when the level or the charging state
@@ -18,10 +18,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// How long points are kept.
-pub const KEEP_SECS: u64 = 365 * 24 * 3600;
-/// The statistics and the time left are worked out from the last 30 days; older readings are kept
-/// only where something changed.
-pub const RECENT_SECS: u64 = 30 * 24 * 3600;
+pub const KEEP_SECS: u64 = 30 * 24 * 3600;
 /// An unchanged level is stored again after this long.
 pub const STEP_SECS: u64 = 600;
 /// The device was charging (on power) at this reading.
@@ -71,21 +68,6 @@ pub struct History {
 
 pub fn now_secs() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
-}
-
-/// The readings of the last RECENT_SECS, with the one a stretch that goes on from before starts at.
-pub fn recent(pts: &[Point]) -> &[Point] {
-    let first = pts.partition_point(|p| p.t < now_secs().saturating_sub(RECENT_SECS));
-    &pts[if pts.get(first).is_some_and(|p| !p.starts()) { first.saturating_sub(1) } else { first }..]
-}
-
-/// Drops what lies between the first and the last reading of a level held for a while, before `until`.
-fn thin(pts: &mut Vec<Point>, until: u64) {
-    let same = |a: &Point, b: &Point| a.level == b.level && (a.flags | START) == (b.flags | START) && !b.starts();
-    let inside = |i: usize| i > 0 && pts.get(i + 1).is_some_and(|next| next.t < until && same(&pts[i - 1], &pts[i]) && same(&pts[i], next));
-    if (0..pts.len()).any(inside) {
-        *pts = (0..pts.len()).filter(|&i| !inside(i)).map(|i| pts[i]).collect();
-    }
 }
 
 /// Longest time between two readings that still counts as continuous monitoring, for a refresh
@@ -164,7 +146,6 @@ impl History {
             let first = s.pts.iter().position(|p| p.t >= from).unwrap_or(s.pts.len());
             let keep_from = if first < s.pts.len() && first > 0 && !s.pts[first].starts() { first - 1 } else { first };
             s.pts.drain(..keep_from);
-            thin(&mut s.pts, now.saturating_sub(RECENT_SECS));
             if s.pts.is_empty() && s.pending.is_some_and(|p| p.t < from) {
                 s.pending = None;
             }
@@ -212,10 +193,8 @@ impl History {
             pts.dedup_by_key(|p| p.t);
             let mut prev: Option<u64> = None;
             for p in &mut pts {
-                // One that went on from its own predecessor still does, however long ago that was (`thin`).
-                let started = p.starts();
                 p.flags &= !START;
-                if prev.is_none_or(|t| started && p.t.saturating_sub(t) > gap) {
+                if prev.is_none_or(|t| p.t.saturating_sub(t) > gap) {
                     p.flags |= START;
                 }
                 prev = Some(p.t);
@@ -621,30 +600,6 @@ pub fn curve_at(line: &[(Point, f64)], t: u64) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn joining_thinned_readings_makes_no_gaps() {
-        let mut h = History::default();
-        let p = |t, level, flags| Point { t, level, flags };
-        h.devices.insert("a".into(), Series { pts: vec![p(0, 80, START), p(9000, 80, 0), p(9100, 79, 0)], ..Default::default() });
-        h.devices.insert("b".into(), Series { pts: vec![p(50_000, 70, START)], ..Default::default() });
-        h.merge_series("a", "b", 960);
-        assert_eq!(h.points("b").iter().map(|p| p.starts()).collect::<Vec<_>>(), [true, false, false, true]);
-    }
-
-    #[test]
-    fn old_readings_keep_only_the_changes() {
-        let p = |t, level, flags| Point { t, level, flags };
-        let mut pts = vec![p(0, 80, START), p(1, 80, 0), p(2, 80, 0), p(3, 80, 0), p(4, 79, 0), p(5, 79, CHARGING), p(6, 79, START | CHARGING), p(7, 79, CHARGING), p(8, 79, CHARGING), p(20, 79, CHARGING), p(21, 79, CHARGING)];
-        thin(&mut pts, 10);
-        // Both ends of what was held, every change, both sides of a gap, and all that is newer.
-        assert_eq!(pts.iter().map(|p| p.t).collect::<Vec<_>>(), [0, 3, 4, 5, 6, 8, 20, 21]);
-        let now = now_secs();
-        let days = |d: u64| now - d * 86_400;
-        let all = [p(days(40), 50, START), p(days(31), 49, 0), p(days(29), 48, 0), p(days(1), 47, 0)];
-        assert_eq!(recent(&all), &all[1..]);
-        assert_eq!(recent(&[p(days(40), 50, START)]), []);
-    }
 
     #[test]
     fn curve_slopes_between_changes_and_keeps_long_plateaus_flat() {

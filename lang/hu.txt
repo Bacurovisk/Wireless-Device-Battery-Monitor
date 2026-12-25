@@ -11,7 +11,6 @@
 24 hours = 24 óra
 3 days = 3 nap
 30 days = 30 nap
-1 year = 1 év
 Don't read this device = Ne olvassa ezt az eszközt
 Stop reading {name}?\n\nIt disappears from BatteryHub, with everything else on the same receiver. You can bring it back under "{page}" in the settings. = Ne olvassa tovább: {name}?\n\nEltűnik a BatteryHubból, minden mással együtt, ami ugyanazon a vevőn van. A beállításokban a „{page}” alatt hozhatja vissza.
 Devices turned off = Kikapcsolt eszközök

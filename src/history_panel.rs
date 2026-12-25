@@ -22,7 +22,7 @@ impl Dash {
 
     fn sessions_of(&self, charging: bool, span: u64) -> Vec<stats::Session> {
         let from = history::now_secs().saturating_sub(span);
-        let all = &self.sessions_kept[usize::from(charging)];
+        let all = if charging { &self.stats.charges } else { &self.stats.discharges };
         let changed = |s: &&stats::Session| if charging { s.to > s.from || s.completed } else { s.from > s.to };
         all.iter().rev().filter(changed).filter(|s| s.end > from).copied().collect()
     }
@@ -133,8 +133,7 @@ impl Dash {
     fn period_chart(&mut self, b: &mut Buffer, plot: RECT, which: u8, name: Option<&'static str>) {
         let to = history::now_secs();
         let span = RANGES[self.range].1;
-        let long = span > history::RECENT_SECS;
-        let look = charts::Look { which, from: to - span, to, levels: which != 2, power: true, line: if long { 1.45 } else { 2.0 }, fill: 0.33, ends: !long, name, spotlight: self.spotlight() };
+        let look = charts::Look { which, from: to - span, to, levels: which != 2, power: true, line: 2.0, fill: 0.33, ends: true, name, spotlight: self.spotlight() };
         self.draw_chart(b, plot, &look);
     }
 
@@ -423,7 +422,7 @@ mod tests {
             let (_, from, to, _) = d.charts[0];
             assert_eq!(to - from, *span);
         }
-        assert_eq!(RANGES.map(|(_, span)| span / 86_400), [1, 3, 7, 30, 365]);
+        assert_eq!(RANGES.map(|(_, span)| span / 86_400), [1, 3, 7, 30]);
         // Battery always shows the last 24 hours; coming back finds the period that was chosen.
         d.set_tab(BATTERY_TAB);
         paint(&mut d);
@@ -431,7 +430,7 @@ mod tests {
         d.set_tab(HISTORY_TAB);
         paint(&mut d);
         assert_eq!(d.range, RANGES.len() - 1);
-        assert_eq!(d.charts[0].2 - d.charts[0].1, 365 * 86_400);
+        assert_eq!(d.charts[0].2 - d.charts[0].1, 30 * 86_400);
     }
 
     #[test]

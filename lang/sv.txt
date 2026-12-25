@@ -11,7 +11,6 @@
 24 hours = 24 timmar
 3 days = 3 dagar
 30 days = 30 dagar
-1 year = 1 år
 Don't read this device = Läs inte av enheten
 Stop reading {name}?\n\nIt disappears from BatteryHub, with everything else on the same receiver. You can bring it back under "{page}" in the settings. = Sluta läsa {name}?\n\nDen försvinner från BatteryHub, tillsammans med allt annat på samma mottagare. Du kan ta tillbaka den under ”{page}” i inställningarna.
 Devices turned off = Avstängda enheter

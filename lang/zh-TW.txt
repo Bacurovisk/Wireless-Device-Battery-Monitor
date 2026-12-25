@@ -11,7 +11,6 @@
 24 hours = 24 小時
 3 days = 3 天
 30 days = 30 天
-1 year = 1 年
 Don't read this device = 不讀取此裝置
 Stop reading {name}?\n\nIt disappears from BatteryHub, with everything else on the same receiver. You can bring it back under "{page}" in the settings. = 不再讀取 {name}？\n\n它會從 BatteryHub 中消失，同一接收器上的其他裝置也一樣。可在設定的「{page}」中恢復。
 Devices turned off = 已關閉的裝置

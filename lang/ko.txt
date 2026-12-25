@@ -11,7 +11,6 @@
 24 hours = 24시간
 3 days = 3일
 30 days = 30일
-1 year = 1년
 Don't read this device = 이 장치 읽지 않기
 Stop reading {name}?\n\nIt disappears from BatteryHub, with everything else on the same receiver. You can bring it back under "{page}" in the settings. = {name} 읽기를 중지할까요?\n\n같은 수신기의 다른 모든 기기와 함께 BatteryHub에서 사라집니다. 설정의 "{page}"에서 되돌릴 수 있습니다.
 Devices turned off = 꺼 둔 기기

@@ -11,7 +11,6 @@
 24 hours = 24 часа
 3 days = 3 дня
 30 days = 30 дней
-1 year = 1 год
 Don't read this device = Не опрашивать устройство
 Stop reading {name}?\n\nIt disappears from BatteryHub, with everything else on the same receiver. You can bring it back under "{page}" in the settings. = Больше не опрашивать {name}?\n\nУстройство исчезнет из BatteryHub вместе со всем остальным на том же приёмнике. Вернуть его можно в настройках, в разделе «{page}».
 Devices turned off = Отключённые устройства
