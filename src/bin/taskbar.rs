@@ -9505,7 +9505,7 @@ impl App {
                 return true;
             }
             // Missing because the user wants it left alone.
-            if t.status.hw.is_some_and(|(v, p)| batteryhub::device::is_ignored(v, p)) {
+            if t.status.hw.is_some_and(|(v, p)| batteryhub::device::is_ignored(v, p)) || batteryhub::device::is_turned_off(k) {
                 return false;
             }
             let present = batteryhub::device::hid_device_present(&t.status);
@@ -11724,6 +11724,13 @@ unsafe fn show_menu_once(
                         panel_settings::open(target, Some(device));
                     }
                 }
+                id if panel_settings::TURNED_OFF.contains(&id) => {
+                    batteryhub::device::turn_on(id - panel_settings::TURNED_OFF.start);
+                    with_app(|a| {
+                        a.devchange = true;
+                        a.start_poll();
+                    });
+                }
                 ID_REFRESH_DEVICES => {
                     with_app(|a| a.manual_refresh(true));
                 }
@@ -12348,7 +12355,7 @@ const MIRROR_ON_TEXT: &str = n_("Mirror other widgets is on.\n\nThe widgets on a
 const MIRROR_OFF_TEXT: &str = n_("Mirror other widgets is off.\n\nEach taskbar's widget is now on its own: right-click the widget on a monitor to change its position and height there, and drag its devices into an order of its own. What you set on one taskbar no longer changes the others. Each widget starts where it is now.");
 
 const DONT_READ_QUESTION: &str = n_(
-    "Stop reading {name}?\n\nIt disappears from BatteryHub, with everything else on the same receiver. To bring it back, open \"{menu}\" in the right-click menu, pick it there and press \"{button}\"."
+    "Stop reading {name}?\n\nIt disappears from BatteryHub, with everything else on the same receiver. You can bring it back under \"{page}\" in the settings."
 );
 
 const BATTERY_ONLY_QUESTION: &str = n_(
@@ -12550,13 +12557,14 @@ fn device_action(
             with_app(|a| a.card_cache.clear());
         }
         DeviceAction::DontRead => {
-            let (Some(main), Some((vid, pid))) = (with_app(|a| a.main), d.hw) else { return };
-            let text = trf(DONT_READ_QUESTION, &[("name", &d.name), ("menu", &tr("Request support for a device...")), ("button", &tr("Read this device again"))]);
+            let Some(main) = with_app(|a| a.main) else { return };
+            let text = trf(DONT_READ_QUESTION, &[("name", &d.name), ("page", &tr("My devices"))]);
             let title = windows::core::HSTRING::from(tr("Don't read this device"));
             if unsafe { MessageBoxW(Some(main), &windows::core::HSTRING::from(text), &title, MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_SETFOREGROUND) } != IDYES {
                 return;
             }
-            if batteryhub::device::set_ignored(vid, pid, true) {
+            let keys = settings::connection_keys(&settings::merged_targets(SETTINGS_KEY), &d.key);
+            if batteryhub::device::turn_off(&d.name, d.hw, keys) {
                 with_app(|a| {
                     a.devchange = true;
                     a.start_poll();

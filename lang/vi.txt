@@ -13,8 +13,9 @@
 30 days = 30 ngày
 1 year = 1 năm
 Don't read this device = Không đọc thiết bị này
-Stop reading {name}?\n\nIt disappears from BatteryHub, with everything else on the same receiver. To bring it back, open "{menu}" in the right-click menu, pick it there and press "{button}". = Ngừng đọc {name}?\n\nThiết bị sẽ biến mất khỏi BatteryHub, cùng với mọi thứ khác trên cùng bộ thu. Để đưa trở lại, hãy mở "{menu}" trong menu chuột phải, chọn thiết bị ở đó và nhấn "{button}".
-Read this device again = Đọc lại thiết bị này
+Stop reading {name}?\n\nIt disappears from BatteryHub, with everything else on the same receiver. You can bring it back under "{page}" in the settings. = Ngừng đọc {name}?\n\nThiết bị sẽ biến mất khỏi BatteryHub, cùng mọi thứ khác trên cùng bộ thu. Bạn có thể đưa nó trở lại trong "{page}" ở phần cài đặt.
+Devices turned off = Thiết bị đã tắt
+Read {name} again = Đọc lại {name}
 BatteryHub no longer asks this device for its level. = BatteryHub không còn hỏi mức pin của thiết bị này.
 Change folder... = Đổi thư mục...
 30 minutes = 30 phút

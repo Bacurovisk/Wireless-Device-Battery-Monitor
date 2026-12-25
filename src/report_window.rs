@@ -37,7 +37,6 @@ const IDC_SEND: i32 = 107;
 const IDC_STATUS: i32 = 108;
 const IDC_NAME: i32 = 109;
 const IDC_LOG: i32 = 110;
-const IDC_IGNORE: i32 = 111;
 const IDC_CLOSE: i32 = 2; // IDCANCEL: Esc closes the window
 
 // Control styles and messages (plain numbers: the windows crate types them inconsistently).
@@ -231,12 +230,10 @@ fn create_embedded() {
     } else {
         add(w!("STATIC"), &tr("Is one of your devices not shown? Pick it below. Send copies what is shown here and opens the device-requests forum on BatteryHub's Discord: make a new post for the device and paste it there."), 0, -2, L, 0, W, 58, none);
         label(&tr("Device"), 66);
-        add(w!("BUTTON"), &tr("Read this device again"), button, IDC_IGNORE, L + W - 300, 58, 300, 28, none);
         let dev = list(IDC_DEVICE, 92, 340);
         send(dev, CB_ADDSTRING, 0, HSTRING::from(tr("Scanning devices...")).as_ptr() as isize);
         send(dev, CB_SETCURSEL, 0, 0);
         enable(IDC_DEVICE, false);
-        show_ignored();
         label(&tr("Device name (as it's sold)"), 144);
         field(IDC_MODEL, 170, 38, ES_AUTOHSCROLL, MODEL_MAX);
         label(&tr("Type"), 222);
@@ -526,13 +523,11 @@ fn create_controls() {
     // The intro and the status line leave room for four lines: translations run longer than English.
     let intro = tr("Is one of your devices not shown? Pick it below. Send copies what is shown here and opens the device-requests forum on BatteryHub's Discord: make a new post for the device and paste it there.");
     add(w!("STATIC"), &intro, 0, -1, L, 12, W, 64, none);
-    add(w!("STATIC"), &tr("Device"), 0, -1, L, 82, W - 230, 18, none);
-    add(w!("BUTTON"), &tr("Read this device again"), tab, IDC_IGNORE, L + W - 224, 76, 224, 22, none);
+    add(w!("STATIC"), &tr("Device"), 0, -1, L, 82, W, 18, none);
     let dev = add(w!("COMBOBOX"), "", CBS_DROPDOWNLIST | WS_VSCROLL.0 | tab, IDC_DEVICE, L, 100, W, 320, none);
     send(dev, CB_ADDSTRING, 0, HSTRING::from(tr("Scanning devices...")).as_ptr() as isize);
     send(dev, CB_SETCURSEL, 0, 0);
     enable(IDC_DEVICE, false);
-    show_ignored();
     add(w!("STATIC"), &tr("Device name (as it's sold)"), 0, -1, L, 132, W, 18, none);
     let model = add(w!("EDIT"), "", ES_AUTOHSCROLL | tab, IDC_MODEL, L, 150, W, 24, edge);
     send(model, EM_LIMITTEXT, MODEL_MAX, 0);
@@ -619,26 +614,12 @@ fn update_preview() {
     enable(IDC_SEND, device_chosen() && r.model.chars().count() >= 2);
 }
 
-/// The picked device's (vid, pid), when it has one: only those can be left alone.
-fn selected_id() -> Option<(u16, u16)> {
-    selected().map(|c| (c.vid, c.pid)).filter(|id| id.0 != 0)
-}
-
-/// The way back for one that was left alone (in the device's settings): the button is there only then.
-fn show_ignored() {
-    let on = selected_id().is_some_and(|(v, p)| crate::device::is_ignored(v, p));
-    unsafe {
-        let _ = ShowWindow(item(IDC_IGNORE), if on { SW_SHOW } else { SW_HIDE });
-    }
-}
-
 fn on_device_changed() {
     if feedback() {
         update_preview();
         return;
     }
     let c = selected();
-    show_ignored();
     set_text(IDC_MODEL, c.as_ref().map(|c| c.name.as_str()).unwrap_or(""));
     let t = c.as_ref().map(|c| c.type_index()).unwrap_or(TYPES.len() - 1);
     send(item(IDC_TYPE), CB_SETCURSEL, t, 0);
@@ -661,7 +642,6 @@ fn fill_devices(list: Vec<Candidate>) {
         s.scanned = true;
     });
     if !feedback() {
-        show_ignored();
         set_text(IDC_STATUS, &tr("Pick the device that isn't shown. Devices with a vendor-specific interface or audio are listed first."));
     }
     update_preview();
@@ -884,12 +864,6 @@ extern "system" fn proc_(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                                     _ => tr("Couldn't copy the request. Please try again."),
                                 },
                             );
-                        }
-                    }
-                    IDC_IGNORE => {
-                        if let Some((vid, pid)) = selected_id() {
-                            crate::device::set_ignored(vid, pid, false);
-                            show_ignored();
                         }
                     }
                     IDC_COPY if feedback() => {

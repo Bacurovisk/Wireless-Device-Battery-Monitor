@@ -153,6 +153,9 @@ fn states() -> &'static Mutex<HashMap<u64, State>> {
 
 pub fn poll(ctx: &mut PollContext) {
     for (addr, name) in connected() {
+        if crate::device::is_turned_off(&key(addr)) {
+            continue;
+        }
         let mut st = states().lock().ok().and_then(|m| m.get(&addr).copied()).unwrap_or_default();
         if st.failed.is_none_or(|t| t.elapsed().as_secs() >= RETRY_SECS) {
             let le = st.le.or_else(find_connected_le).or_else(find_le_address);

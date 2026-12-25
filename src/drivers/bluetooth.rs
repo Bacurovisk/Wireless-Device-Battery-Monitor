@@ -242,7 +242,7 @@ pub fn poll(ctx: &mut PollContext) {
     if complete {
         // Missing connection properties are inconclusive. Keep such devices eligible.
         let active = container_addr.iter().chain(&container_le)
-            .filter(|(cid, _)| container_conn.get(*cid) != Some(&false))
+            .filter(|(cid, _)| container_conn.get(*cid) != Some(&false) && !crate::device::is_turned_off(&format!("bt:{cid}")))
             .map(|(_, &addr)| addr);
         ble::retain_gatt_links(active);
     }
@@ -277,7 +277,7 @@ pub fn poll(ctx: &mut PollContext) {
         }
         phones.push(cid);
         *names.entry(name.as_str()).or_insert(0usize) += 1;
-        if reported.contains(cid) {
+        if reported.contains(cid) || crate::device::is_turned_off(&format!("bt:{cid}")) {
             continue;
         }
         let Some(&addr) = container_le.get(cid).or_else(|| container_addr.get(cid)) else { continue };

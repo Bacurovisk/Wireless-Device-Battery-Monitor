@@ -13,8 +13,9 @@
 30 days = 30 дней
 1 year = 1 год
 Don't read this device = Не опрашивать устройство
-Stop reading {name}?\n\nIt disappears from BatteryHub, with everything else on the same receiver. To bring it back, open "{menu}" in the right-click menu, pick it there and press "{button}". = Больше не опрашивать {name}?\n\nУстройство исчезнет из BatteryHub вместе со всем остальным на том же приёмнике. Чтобы вернуть его, откройте «{menu}» в меню правой кнопки мыши, выберите его там и нажмите «{button}».
-Read this device again = Снова опрашивать устройство
+Stop reading {name}?\n\nIt disappears from BatteryHub, with everything else on the same receiver. You can bring it back under "{page}" in the settings. = Больше не опрашивать {name}?\n\nУстройство исчезнет из BatteryHub вместе со всем остальным на том же приёмнике. Вернуть его можно в настройках, в разделе «{page}».
+Devices turned off = Отключённые устройства
+Read {name} again = Снова опрашивать {name}
 BatteryHub no longer asks this device for its level. = BatteryHub больше не запрашивает заряд у этого устройства.
 Change folder... = Изменить папку...
 30 minutes = 30 минут

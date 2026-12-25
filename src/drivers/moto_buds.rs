@@ -345,7 +345,8 @@ const SPP_MS: u64 = 4000;
 static SEQ: AtomicU16 = AtomicU16::new(0);
 
 pub fn poll(ctx: &mut PollContext) {
-    let devices = paired();
+    let mut devices = paired();
+    devices.retain(|d| !crate::device::is_turned_off(&key(d.addr)));
     // Buds that disconnected are read at once when they come back.
     if let Ok(mut m) = next_read().lock() {
         m.retain(|addr, _| devices.iter().any(|d| d.addr == *addr));

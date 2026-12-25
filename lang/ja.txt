@@ -13,8 +13,9 @@
 30 days = 30日
 1 year = 1年
 Don't read this device = このデバイスを読み取らない
-Stop reading {name}?\n\nIt disappears from BatteryHub, with everything else on the same receiver. To bring it back, open "{menu}" in the right-click menu, pick it there and press "{button}". = {name} の読み取りをやめますか？\n\n同じレシーバーの他のデバイスも一緒に BatteryHub から消えます。元に戻すには、右クリックメニューの「{menu}」を開き、そこで選んで「{button}」を押してください。
-Read this device again = このデバイスを再び読み取る
+Stop reading {name}?\n\nIt disappears from BatteryHub, with everything else on the same receiver. You can bring it back under "{page}" in the settings. = {name} の読み取りをやめますか？\n\n同じレシーバーのほかの機器とともに BatteryHub から消えます。設定の「{page}」で元に戻せます。
+Devices turned off = オフにしたデバイス
+Read {name} again = {name} を再び読み取る
 BatteryHub no longer asks this device for its level. = BatteryHub はこのデバイスに残量を問い合わせなくなりました。
 Change folder... = フォルダーを変更...
 30 minutes = 30 分

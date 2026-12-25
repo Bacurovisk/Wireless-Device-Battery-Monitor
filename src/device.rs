@@ -624,7 +624,7 @@ pub fn colls_of(vid: u16, pid: u16) -> Vec<HidColl> {
 }
 
 /// Puts a product on the user's ignore list or takes it off (#1151). It counts from the next read.
-pub fn set_ignored(vid: u16, pid: u16, on: bool) -> bool {
+fn set_ignored(vid: u16, pid: u16, on: bool) -> bool {
     let (key, value) = ("Software\\WirelessBattery", "IgnoreDevices");
     let mut list = ignored_devices();
     list.retain(|id| *id != (vid, pid));
@@ -636,6 +636,68 @@ pub fn set_ignored(vid: u16, pid: u16, on: bool) -> bool {
         return !is_ignored(vid, pid);
     }
     crate::util::reg_set_string(key, value, &list.iter().map(|(v, p)| format!("{v:04X}:{p:04X}")).collect::<Vec<_>>().join(","))
+}
+
+/// The devices the user turned off, a line each: the name, then what it is known by ("VID:PID", or
+/// the key of its row for one on Bluetooth), with tabs between them.
+const TURNED_OFF: (&str, &str) = ("Software\\WirelessBattery", "TurnedOff");
+
+/// Every device turned off, those of the original's list (it has no names) too.
+fn turned_off_list(text: &str, ignored: &[(u16, u16)]) -> Vec<(String, Vec<String>)> {
+    let mut out: Vec<(String, Vec<String>)> = text
+        .lines()
+        .filter_map(|l| {
+            let mut parts = l.split('\t').map(str::to_owned);
+            Some((parts.next()?, parts.collect::<Vec<_>>())).filter(|d| !d.1.is_empty())
+        })
+        .collect();
+    for id in ignored.iter().map(|(v, p)| format!("{v:04X}:{p:04X}")) {
+        if !out.iter().any(|d| d.1.contains(&id)) {
+            out.push((id.clone(), vec![id]));
+        }
+    }
+    out
+}
+
+pub fn turned_off() -> Vec<(String, Vec<String>)> {
+    turned_off_list(&crate::util::reg_get_string(TURNED_OFF.0, TURNED_OFF.1).unwrap_or_default(), &ignored_devices())
+}
+
+pub fn is_turned_off(key: &str) -> bool {
+    turned_off().iter().any(|d| d.1.iter().any(|id| id == key))
+}
+
+fn save_turned_off(list: &[(String, Vec<String>)]) -> bool {
+    if list.is_empty() {
+        crate::util::reg_delete_value(TURNED_OFF.0, TURNED_OFF.1);
+        return true;
+    }
+    let lines: Vec<String> = list.iter().map(|(name, ids)| format!("{}\t{}", name.replace(char::is_control, " "), ids.join("\t"))).collect();
+    crate::util::reg_set_string(TURNED_OFF.0, TURNED_OFF.1, &lines.join("\n"))
+}
+
+/// The device is not read any more: neither its receiver or cable (`hw`) nor the rows `keys`.
+pub fn turn_off(name: &str, hw: Option<(u16, u16)>, keys: Vec<String>) -> bool {
+    let ids: Vec<String> = hw.map(|(v, p)| format!("{v:04X}:{p:04X}")).into_iter().chain(keys).collect();
+    let mut list = turned_off();
+    list.retain(|d| !d.1.iter().any(|id| ids.contains(id)));
+    list.push((name.to_owned(), ids));
+    save_turned_off(&list) && hw.is_none_or(|(v, p)| set_ignored(v, p, true))
+}
+
+/// The device `at` in `turned_off` is read again.
+pub fn turn_on(at: usize) {
+    let mut list = turned_off();
+    if at >= list.len() {
+        return;
+    }
+    for (v, p) in ignored_devices() {
+        if list[at].1.contains(&format!("{v:04X}:{p:04X}")) {
+            set_ignored(v, p, false);
+        }
+    }
+    list.remove(at);
+    save_turned_off(&list);
 }
 
 /// Whether the user's ignore list contains this (vid, pid).
@@ -920,7 +982,9 @@ fn in_mta(f: impl FnOnce() -> Vec<DeviceStatus>) -> Vec<DeviceStatus> {
         }
     }
     let _apartment = Apartment(unsafe { windows::Win32::System::WinRT::RoInitialize(windows::Win32::System::WinRT::RO_INIT_MULTITHREADED) }.is_ok());
-    let out = f();
+    let mut out = f();
+    let off = turned_off();
+    out.retain(|s| !off.iter().any(|d| d.1.contains(&s.key)));
     // Broadcast listening is only needed while reading; between reads it would keep waking the
     // process for every Bluetooth LE advertisement nearby.
     crate::ble::stop_watcher();
@@ -1157,6 +1221,13 @@ mod missing_tests {
         assert_eq!(ctx.out[1].measured_at, Some(42));
         assert_eq!(ctx.out[2].measured_at, None);
         assert_eq!(ctx.out[3].measured_at, None);
+    }
+
+    #[test]
+    fn a_device_turned_off_is_listed_by_its_name_or_else_its_id() {
+        let ids = |ids: &[&str]| ids.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let list = turned_off_list("My mouse\t046D:C547\tlogitech:1\nWH-1000XM5\tbt:{1}\nbroken", &[(0x046D, 0xC547), (0x1532, 0x00A6)]);
+        assert_eq!(list, [("My mouse".to_string(), ids(&["046D:C547", "logitech:1"])), ("WH-1000XM5".to_string(), ids(&["bt:{1}"])), ("1532:00A6".to_string(), ids(&["1532:00A6"]))]);
     }
 
     #[test]

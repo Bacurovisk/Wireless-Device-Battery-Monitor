@@ -13,8 +13,9 @@
 30 days = 30 Tage
 1 year = 1 Jahr
 Don't read this device = Dieses Gerät nicht abfragen
-Stop reading {name}?\n\nIt disappears from BatteryHub, with everything else on the same receiver. To bring it back, open "{menu}" in the right-click menu, pick it there and press "{button}". = {name} nicht mehr abfragen?\n\nEs verschwindet aus BatteryHub, zusammen mit allem anderen am selben Empfänger. Um es zurückzuholen, öffnen Sie im Rechtsklickmenü „{menu}“, wählen Sie es dort aus und klicken Sie auf „{button}“.
-Read this device again = Dieses Gerät wieder abfragen
+Stop reading {name}?\n\nIt disappears from BatteryHub, with everything else on the same receiver. You can bring it back under "{page}" in the settings. = {name} nicht mehr auslesen?\n\nDas Gerät verschwindet aus BatteryHub, zusammen mit allem anderen am selben Empfänger. In den Einstellungen unter „{page}“ kannst du es zurückholen.
+Devices turned off = Ausgeschaltete Geräte
+Read {name} again = {name} wieder auslesen
 BatteryHub no longer asks this device for its level. = BatteryHub fragt dieses Gerät nicht mehr nach dem Ladestand.
 Change folder... = Ordner ändern...
 30 minutes = 30 Minuten

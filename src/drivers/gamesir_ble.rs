@@ -68,6 +68,9 @@ pub fn poll(ctx: &mut PollContext) {
     if dongle {
         ctx.claim(DONGLE.0, DONGLE.1); // its XInput "Full" is never real
     }
+    if crate::device::is_turned_off(&format!("bt:{container}")) {
+        return;
+    }
     // The first calls after the link comes up often fail: one retry.
     let read = move || {
         ask(address).or_else(|| {

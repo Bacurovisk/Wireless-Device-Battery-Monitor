@@ -13,8 +13,9 @@
 30 days = 30 dní
 1 year = 1 rok
 Don't read this device = Nečíst toto zařízení
-Stop reading {name}?\n\nIt disappears from BatteryHub, with everything else on the same receiver. To bring it back, open "{menu}" in the right-click menu, pick it there and press "{button}". = Přestat číst {name}?\n\nZmizí z BatteryHubu i se vším ostatním na stejném přijímači. Chcete-li ho vrátit, otevřete v nabídce pravého tlačítka „{menu}“, vyberte ho tam a stiskněte „{button}“.
-Read this device again = Znovu číst toto zařízení
+Stop reading {name}?\n\nIt disappears from BatteryHub, with everything else on the same receiver. You can bring it back under "{page}" in the settings. = Přestat číst {name}?\n\nZmizí z BatteryHubu i se vším ostatním na stejném přijímači. Vrátit je můžete v nastavení v části „{page}“.
+Devices turned off = Vypnutá zařízení
+Read {name} again = Znovu číst {name}
 BatteryHub no longer asks this device for its level. = BatteryHub se už tohoto zařízení na úroveň neptá.
 Change folder... = Změnit složku...
 30 minutes = 30 minut

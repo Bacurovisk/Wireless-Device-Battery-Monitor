@@ -431,6 +431,9 @@ pub fn poll(ctx: &mut PollContext) {
     READS.fetch_add(1, Ordering::Relaxed);
     for d in connected() {
         let Some(m) = MODELS.iter().find(|m| (m.matches)(&d)) else { continue };
+        if crate::device::is_turned_off(&format!("bt:{}", d.container)) {
+            continue;
+        }
         let address = format!("{:012X}", d.addr);
         if ctx.out.iter().any(|o| o.key.ends_with(&address)) {
             continue; // already read by its own driver (moto_buds.rs, baseus.rs)

@@ -13,8 +13,9 @@
 30 days = 30 天
 1 year = 1 年
 Don't read this device = 不读取此设备
-Stop reading {name}?\n\nIt disappears from BatteryHub, with everything else on the same receiver. To bring it back, open "{menu}" in the right-click menu, pick it there and press "{button}". = 不再读取 {name}？\n\n它会从 BatteryHub 中消失，同一接收器上的其他设备也会一起消失。要恢复它，请在右键菜单中打开“{menu}”，在那里选择它并按“{button}”。
-Read this device again = 重新读取此设备
+Stop reading {name}?\n\nIt disappears from BatteryHub, with everything else on the same receiver. You can bring it back under "{page}" in the settings. = 不再读取 {name}？\n\n它会从 BatteryHub 中消失，同一接收器上的其他设备也一样。可在设置的“{page}”中恢复。
+Devices turned off = 已关闭的设备
+Read {name} again = 重新读取 {name}
 BatteryHub no longer asks this device for its level. = BatteryHub 不再向此设备查询电量。
 Change folder... = 更改文件夹...
 30 minutes = 30 分钟

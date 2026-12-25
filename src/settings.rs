@@ -2023,10 +2023,11 @@ pub fn device_setting_rows(settings_key: &str, d: &DeviceStatus) -> Vec<SettingR
         add(glyph::SYNC, n_("Ask to join devices with the same name"),
             n_("A device connected two ways (for example Bluetooth and a receiver) can be offered as one. This applies to all devices."),
             toggle(ITEM_SAME_NAME_PROMPT, same_name_prompt(settings_key)));
-        // Only what is read over its own receiver or cable can be left alone.
-        if let Some((vid, pid)) = d.hw {
+        // Not for an add-on's device (the add-on reads it), nor for an Xbox controller by its slot: another
+        // controller can get that number.
+        if (d.hw.is_some() || d.via == "Bluetooth") && !d.key.starts_with("addon:") {
             add(glyph::NO_BATTERY, n_("Don't read this device"), n_("BatteryHub no longer asks this device for its level."),
-                toggle(ITEM_DONT_READ, crate::device::is_ignored(vid, pid)));
+                toggle(ITEM_DONT_READ, false));
         }
     }
     rows

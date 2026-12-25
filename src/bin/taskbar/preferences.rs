@@ -5,6 +5,8 @@ use batteryhub::dashboard::preferences::{self, Item, Kind};
 use settings::{DeviceAction as D, ProfileAction as P};
 
 pub(super) const DEVICE_LINKS: std::ops::Range<usize> = 61_700..61_800;
+/// The devices turned off: read again.
+pub(super) const TURNED_OFF: std::ops::Range<usize> = 61_800..61_900;
 const STYLES: std::ops::Range<usize> = 61_600..61_605;
 
 pub(super) fn open(target: HWND, device: Option<&DeviceStatus>) {
@@ -360,6 +362,12 @@ pub(super) fn model(menu: HMENU, icons: &ui::MenuIcons, entries: &MenuEntries, d
         }
     }
     system.extend(more);
+    let turned_off = batteryhub::device::turned_off();
+    let mut my_devices = vec![group(tr("Devices"), per_device)];
+    if !turned_off.is_empty() {
+        let row = |(command, (name, _)): (usize, &(String, Vec<String>))| Item { command, glyph: Some(ui::glyph::REFRESH), ..Item::new(Kind::Action, trf("Read {name} again", &[("name", name)]), vec![]) };
+        my_devices.push(group(tr("Devices turned off"), TURNED_OFF.zip(&turned_off).map(row).collect()));
+    }
     let mut model = group(
         batteryhub::i18n::current(),
         vec![
@@ -367,13 +375,13 @@ pub(super) fn model(menu: HMENU, icons: &ui::MenuIcons, entries: &MenuEntries, d
             group(tr("Taskbar"), vec![group(tr("Widget position: devices"), position), group(tr("Off the taskbar"), loose), group(tr("Widget"), widget)]),
             // One group for each add-on, shown on its page.
             group(tr("Add-ons"), sections::build(&entries.others, readings)),
-            group(tr("My devices"), vec![group(tr("Devices"), per_device)]),
+            group(tr("My devices"), my_devices),
             group(tr("System"), vec![about(), group(tr("Battery"), reads), group(tr("Low-battery sound"), sound), group(tr("App settings"), system)]),
         ],
     );
     // Never apply a command by an old index to a different device or display.
     let keys: Vec<_> = devices.iter().chain(off).map(|d| &d.key).collect();
-    let context = format!("{:?}:{keys:?}:{:?}:{:?}:{:?}", entries.target, entries.others, entries.languages, batteryhub::addons::ids());
+    let context = format!("{:?}:{keys:?}:{:?}:{:?}:{:?}:{turned_off:?}", entries.target, entries.others, entries.languages, batteryhub::addons::ids());
     model.bind(batteryhub::util::fnv1a(&context));
     model
 }
@@ -395,6 +403,7 @@ mod tests {
         let one = |id: usize| id..id + 1;
         let mut all = vec![
             DEVICE_LINKS,
+            TURNED_OFF,
             STYLES,
             ID_LINK_FIRST..ID_LINK_END,
             one(ID_NOTIFY_FULL),
