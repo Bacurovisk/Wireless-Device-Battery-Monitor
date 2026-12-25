@@ -397,6 +397,18 @@ Both programs running **side by side on the same PC** (Windows 11 build 26300, x
 | Handles | 426 | 675 | **390** |
 | Program file | 6,413 KB | 6,413 KB | **4,201 KB** |
 
+**Version 3.1**, measured on 26 December 2026 on the same PC, without the C++ version beside it: the installed test build with all four add-ons on (loads, temperatures and two disks from *Components*, music, microphone, ping), sampled every 2 s for 2 minutes.
+
+| | **BatteryHub (Rust) 3.1**, four add-ons on |
+|---|---:|
+| **RAM in Task Manager**, median | **3.86 MB** |
+| RAM in Task Manager, average / max | 3.30 / 6.42 MB |
+| Private bytes (commit) | 13.4 MB |
+| CPU time per minute | **1.42 s** |
+| Of the whole processor | **0.20%** |
+
+The build before it, with the same settings, took 2.21 s a minute and 4.81 MB in a one-minute run: 3.1 keeps the settings in memory and no longer works out every widget's place anew against all the others each second. 3.1 without add-ons was not measured.
+
 The C++ version showed only the devices' batteries. Version 3.0 is heavier than 2.2 (0.44 MB and 0.44 s a minute on 30 November): it draws and moves the widgets itself on every monitor, and runs add-ons.
 
 <details>

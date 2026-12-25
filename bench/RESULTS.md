@@ -19,6 +19,18 @@ Measured on 2026-12-23, both programs at once, sampled every 2 s for 120 s after
 | Threads (max) | **17** | 18 | 25 | **17** |
 | Handles (max) | 426 | **390** | 675 | **405** |
 
+## v3.1 with four add-ons
+
+Measured on 2026-12-26: the installed test build 164 with its real settings (Components with loads, temperatures and two disks, Music, Microphone, Ping), no C++ version beside it, sampled every 2 s for 120 s. Raw samples: [`rust-v3.1-addons.csv`](rust-v3.1-addons.csv). The build before it (163) and 164 were also run for one minute each with the same settings.
+
+| | 164, 120 s | 164, 60 s | 163, 60 s |
+|---|---:|---:|---:|
+| RAM in Task Manager, median | **3.86 MB** | 3.97 MB | 4.81 MB |
+| RAM in Task Manager, average / max | 3.30 / 6.42 MB | 2.96 / 5.12 MB | 4.51 / 5.77 MB |
+| Private bytes (commit), average | 13.35 MB | 13.13 MB | 15.11 MB |
+| CPU time per minute | **1.42 s** | 1.48 s | 2.21 s |
+| Threads / handles (max) | 22 / 624 | 25 / 657 | 25 / 664 |
+
 ## Side by side, v2.2 vs. C++ 1.1.1
 
 Measured on 2026-11-30, set up as for v2.1 below. Raw samples: [`side-by-side-rust-v2.2.csv`](side-by-side-rust-v2.2.csv), [`side-by-side-cpp-1.1.1-v2.2.csv`](side-by-side-cpp-1.1.1-v2.2.csv). The C++ app's CPU time varies from run to run (1.19–1.56 s a minute over two days).
