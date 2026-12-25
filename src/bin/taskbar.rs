@@ -3769,13 +3769,14 @@ impl App {
                     });
                     continue;
                 };
+                let (fill, label, is_hot) = r.ring.map_or((fill, r.label, r.hot), |own| (own.fill.unwrap_or(fill), own.label, own.hot));
                 // In ring style the ring shows how far it is, round the icon and its label; the reading stands beside it.
                 // It goes round to a new value, and over to the red, like a battery's.
                 let now = Instant::now();
                 let fill = ring_step(&mut self.rings, &d.key, fill as f32 / 100.0, now);
-                let hot = ring_step(&mut self.rings, &format!("{}/hot", d.key), r.hot as u8 as f32, now);
+                let hot = ring_step(&mut self.rings, &format!("{}/hot", d.key), is_hot as u8 as f32, now);
                 let color = mix_color(own, red, hot);
-                let icon = if r.label.is_empty() { self.numbered(d, reading_icon(d, ring_font, light), caption_font, light) } else { labelled(d, &r.label, px(16.0), ring_font, caption_font, light) };
+                let icon = if label.is_empty() { self.numbered(d, reading_icon(d, ring_font, light), caption_font, light) } else { labelled(d, &label, px(16.0), ring_font, caption_font, light) };
                 let (base, arc) = ring_masks_with(&icon, px(28.0), (2.5 * s).max(2.0), fill, 0.0, 1.0);
                 let mut p = Piece::new(Some(i), base, mix_color(icon_tint(false), icon_tint(true), hot), alpha, px(4.0));
                 p.second = Some((arc, color));
@@ -15120,6 +15121,16 @@ mod tests {
             let mut app = App { ring: true, ring_values, ring_percent: !ring_values, ..Default::default() };
             assert_eq!(pieces_of(&mut app, heat.clone()).len(), pieces);
         }
+        // A reading may have another ring; the other styles do not know of it.
+        let of = |ring: Option<drawn::Reading>, style: bool| {
+            drawn::say("other-ring", "io-ring", drawn::Reading { text: "2% 85 °C".into(), fill: Some(2), ring: ring.map(Box::new), ..Default::default() });
+            let p = pieces_of(&mut App { ring: style, ..Default::default() }, DeviceStatus { key: "sys:io-ring".into(), kind: DeviceKind::Reading, ..speaker(-1) });
+            (p[0].m.a.clone(), p[0].second.as_ref().map(|s| s.0.a.clone()), p.len())
+        };
+        let warm = || Some(drawn::Reading { fill: Some(85), label: "CPU".into(), hot: true, ..Default::default() });
+        let (load, temperature) = (of(None, true), of(warm(), true));
+        assert!(load.0 != temperature.0 && load.1 != temperature.1 && temperature.2 == 1);
+        assert_eq!(of(None, false), of(warm(), false));
     }
 
     #[test]

@@ -67,7 +67,7 @@ Fixes for what you reported after 3.0, new devices and what you asked for. Thank
 - **Add-ons can support devices:** an add-on that reads a battery only says its level, and BatteryHub shows the device like its own, with a card, history and warnings. A mouse can bring its DPI levels, polling rate, lift-off and sleep time too, and they are changed in *Configure* as for any other. Its VID/PID is shown too. Such a device has *(add-on)* behind its name, and goes with its history when the add-on is uninstalled. The [guide](docs/ADDONS.md) leads from the first diagnosis to a finished add-on.
 - **The updater knows the coming names of the setups,** `BatteryHub-Taskbar-Setup-v...-x64.exe` and `-arm64.exe`. This release still has the old ones, as BatteryHub 2.9 and older could take the wrong file otherwise.
 - **Older versions of the official add-ons** are a page of their own that shows which one is installed, instead of a plain menu.
-- **Load and temperature in one widget:** `6% 44 °C` behind one icon, for the CPU and the GPU (*Components* settings, #1367).
+- **Load and temperature in one widget:** `6% 44 °C` behind one icon, for the CPU, the GPU and the disks (*Components* settings, #1367). You choose whether its ring shows the load or the temperature, and the hover card has both charts.
 - **New values every** 2, 5, 10 or 30 seconds for a calmer taskbar (*Components* settings, #1095).
 
 ### New devices

@@ -510,9 +510,78 @@ pub struct Reading<'a> {
     /// Percent, or °C of a temperature.
     pub log: &'a [i32],
     /// A temperature: how it is written, and from how many °C it is too hot.
-    pub heat: Option<(fn(f64) -> String, Option<i32>)>,
+    pub heat: Option<Heat>,
+    /// The temperature shown in the same widget: a figure and a chart of its own.
+    pub warm: Option<Warm<'a>>,
     /// The programs using the most, one row each; empty for none.
     pub top: Vec<top::Row>,
+}
+
+/// How a temperature is written, and from how many °C it is too hot.
+type Heat = (fn(f64) -> String, Option<i32>);
+
+pub struct Warm<'a> {
+    pub big: String,
+    pub hot: bool,
+    pub log: &'a [i32],
+    pub heat: Heat,
+}
+
+/// The average and the highest of a chart, as text.
+fn average_of(log: &[i32], heat: Option<Heat>) -> Option<(String, String)> {
+    let max = *log.iter().max()?;
+    let sum = log.iter().map(|&v| i64::from(v)).sum::<i64>();
+    Some(match heat {
+        Some((written, _)) => average_and_highest(&written(sum as f64 / log.len() as f64), &written(f64::from(max)), false),
+        None => average_and_highest(&(sum / log.len() as i64).to_string(), &max.to_string(), true),
+    })
+}
+
+/// The big figure with up to two lines at the right of it; returns the y under them.
+fn figures(cv: &mut Canvas, y: i32, big: &Line, hot: bool, right: (Option<String>, Option<String>), t: &Look, f: &Fonts) -> i32 {
+    let px = |v: f32| t.px(v);
+    let (pad, w) = (px(PAD_X), cv.w);
+    let room = w - 2 * pad - big.m.w - px(12.0);
+    let main_l = right.0.map(|m| fit_line(&m, f.meta, t.light, room));
+    let sub_l = right.1.map(|m| fit_line(&m, f.small, t.light, room));
+    let right_h = main_l.as_ref().map_or(0, |_| px(META_LINE)) + sub_l.as_ref().map_or(0, |_| px(SMALL_LINE)) + if main_l.is_some() && sub_l.is_some() { px(2.0) } else { 0 };
+    let bottom = y + px(BIG_BOX).max(px(META_LINE) + px(2.0) + px(SMALL_LINE)).max(right_h);
+    put(cv, big, pad, baseline(bottom - px(BIG_BOX), px(BIG_BOX), big), if hot { t.red } else { t.text });
+    let mut ry = bottom - right_h;
+    if let Some(l) = &main_l {
+        put(cv, l, w - pad - l.m.w, baseline(ry, px(META_LINE), l), t.text);
+        ry += px(META_LINE) + px(2.0);
+    }
+    if let Some(l) = &sub_l {
+        put(cv, l, w - pad - l.m.w, baseline(ry, px(SMALL_LINE), l), t.dim);
+    }
+    bottom
+}
+
+/// The scale of a load's or a temperature's chart, and its ends as text.
+fn scale_of(log: &[i32], heat: Option<Heat>) -> (i32, i32, [String; 2]) {
+    let (lo, hi) = if heat.is_some() { temperature_range(log) } else { (0, 100) };
+    (lo, hi, [hi, lo].map(|v| heat.map_or_else(|| format!("{v}%"), |h| h.0(f64::from(v)))))
+}
+
+/// The last five minutes of a load or a temperature. `side`: room for the scale, the same for all charts of a card.
+#[allow(clippy::too_many_arguments)]
+fn chart_of(cv: &mut Canvas, y: i32, log: &[i32], heat: Option<Heat>, hot: bool, side: i32, t: &Look, f: &Fonts) -> (i32, i32) {
+    let (lo, hi, labels) = scale_of(log, heat);
+    let plot = Chart { y, labels, lo: lo as f32, hi: hi as f32, side }.frame(cv, t, f);
+    if let Some(warn) = heat.and_then(|h| h.1).filter(|&v| v > lo && v < hi) {
+        let wy = plot.to_y(warn as f32);
+        cv.stroke_dashed(&[(plot.x0 as f32, wy), (plot.x1 as f32, wy)], t.s.max(1.0), t.red, 0.6, 3.0 * t.s, 3.0 * t.s);
+    }
+    // Plotted in °C; another unit changes only the labels.
+    let curve = plot.curve(log.iter().map(|&v| v as f32).collect());
+    let c = if heat.is_some() && hot { t.red } else { t.accent };
+    cv.fill_under(&curve, plot.top, plot.bottom, c, if t.light { 0.22 } else { 0.30 });
+    cv.stroke(&curve, 1.95 * t.s, c, 1.0);
+    if let Some(&(x, y)) = curve.last() {
+        cv.dot(x, y, 2.7 * t.s, c, 1.0);
+    }
+    (plot.x0, plot.x1)
 }
 
 /// One component: the reading, the five-minute average and highest, the memory when it has one,
@@ -522,14 +591,7 @@ pub fn sensor(r: &Reading, t: &Look) -> Card {
     let px = |v: f32| t.px(v);
     let pad = px(PAD_X);
     let head = header_layout(r.name, if r.vram { "VRAM" } else { "" }, f.name, f.small, light, t.s);
-    let stats = || -> Option<(String, String)> {
-        let max = *r.log.iter().max()?;
-        let sum = r.log.iter().map(|&v| i64::from(v)).sum::<i64>();
-        Some(match r.heat {
-            Some((written, _)) => average_and_highest(&written(sum as f64 / r.log.len() as f64), &written(f64::from(max)), false),
-            None => average_and_highest(&(sum / r.log.len() as i64).to_string(), &max.to_string(), true),
-        })
-    };
+    let stats = || average_of(r.log, r.heat);
     let big = line(&r.big, f.big, light);
     let gb = |bytes: u64| decimal(bytes as f64 / (1u64 << 30) as f64, 1);
     let (right_main, right_sub) = match r.memory {
@@ -544,24 +606,10 @@ pub fn sensor(r: &Reading, t: &Look) -> Card {
     };
     let beside = [right_main.as_deref().map(|m| line(m, f.meta, light).m.w), right_sub.as_deref().map(|m| line(m, f.small, light).m.w)].into_iter().flatten().max().unwrap_or(0);
     let w = head.w.max((2 * pad + big.m.w + px(12.0) + beside).min(px(MAX_W)));
-    let tall = px(440.0);
+    let tall = px(560.0);
     let mut cv = Canvas { w, h: tall, px: vec![0; (w * tall) as usize] };
-    let mut y = draw_header(&mut cv, &head, r.icon, t, f) + px(10.0);
-    let room = w - 2 * pad - big.m.w - px(12.0);
-    let main_l = right_main.map(|m| fit_line(&m, f.meta, light, room));
-    let sub_l = right_sub.map(|m| fit_line(&m, f.small, light, room));
-    let right_h = main_l.as_ref().map_or(0, |_| px(META_LINE)) + sub_l.as_ref().map_or(0, |_| px(SMALL_LINE)) + if main_l.is_some() && sub_l.is_some() { px(2.0) } else { 0 };
-    let bottom = y + px(BIG_BOX).max(px(META_LINE) + px(2.0) + px(SMALL_LINE)).max(right_h);
-    put(&mut cv, &big, pad, baseline(bottom - px(BIG_BOX), px(BIG_BOX), &big), if r.hot { t.red } else { t.text });
-    let mut ry = bottom - right_h;
-    if let Some(l) = &main_l {
-        put(&mut cv, l, w - pad - l.m.w, baseline(ry, px(META_LINE), l), t.text);
-        ry += px(META_LINE) + px(2.0);
-    }
-    if let Some(l) = &sub_l {
-        put(&mut cv, l, w - pad - l.m.w, baseline(ry, px(SMALL_LINE), l), t.dim);
-    }
-    y = bottom + px(10.0);
+    let y = draw_header(&mut cv, &head, r.icon, t, f) + px(10.0);
+    let mut y = figures(&mut cv, y, &big, r.hot, (right_main, right_sub), t, f) + px(10.0);
 
     // The share in use as a bar (the memory's, or the load now), then, for the memory, the load's
     // average and highest on one line. A temperature has no share.
@@ -588,23 +636,19 @@ pub fn sensor(r: &Reading, t: &Look) -> Card {
         }
     }
 
-    let (lo, hi) = if r.heat.is_some() { temperature_range(r.log) } else { (0, 100) };
-    let written = |v: i32| r.heat.map_or_else(|| format!("{v}%"), |h| h.0(f64::from(v)));
-    let chart = Chart { y, labels: [written(hi), written(lo)], lo: lo as f32, hi: hi as f32 };
-    let plot = chart.frame(&mut cv, t, f);
-    if let Some(warn) = r.heat.and_then(|h| h.1).filter(|&v| v > lo && v < hi) {
-        let wy = plot.to_y(warn as f32);
-        cv.stroke_dashed(&[(plot.x0 as f32, wy), (plot.x1 as f32, wy)], t.s.max(1.0), t.red, 0.6, 3.0 * t.s, 3.0 * t.s);
-    }
-    // Plotted in °C; another unit changes only the labels.
-    let curve = plot.curve(r.log.iter().map(|&v| v as f32).collect());
-    let c = if r.heat.is_some() && r.hot { t.red } else { t.accent };
-    cv.fill_under(&curve, plot.top, plot.bottom, c, if light { 0.22 } else { 0.30 });
-    cv.stroke(&curve, 1.95 * t.s, c, 1.0);
-    if let Some(&(x, y)) = curve.last() {
-        cv.dot(x, y, 2.7 * t.s, c, 1.0);
-    }
+    let mut labels = scale_of(r.log, r.heat).2.to_vec();
+    labels.extend(r.warm.iter().flat_map(|h| scale_of(h.log, Some(h.heat)).2));
+    let side = labels.iter().map(|l| line(l, f.small, light).m.w).max().unwrap_or(0);
+    let ends = chart_of(&mut cv, y, r.log, r.heat, r.hot, side, t, f);
     y += px(CHART_H);
+    if let Some(h) = &r.warm {
+        y += px(8.0);
+        cv.hline(pad, w - pad, y, t.stroke, 0.5, None);
+        let (average, highest) = average_of(h.log, Some(h.heat)).unzip();
+        y = figures(&mut cv, y + px(10.0), &line(&h.big, f.big, light), h.hot, (average, highest.filter(|t| !t.is_empty())), t, f) + px(10.0);
+        chart_of(&mut cv, y, h.log, Some(h.heat), h.hot, side, t, f);
+        y += px(CHART_H);
+    }
 
     if !r.top.is_empty() {
         y += px(8.0);
@@ -623,7 +667,7 @@ pub fn sensor(r: &Reading, t: &Look) -> Card {
         put(&mut cv, &value, w - pad - value.m.w, baseline(y, px(SMALL_LINE), &value), t.text);
         y += px(SMALL_LINE) + px(3.0);
     }
-    finish(cv, y, (plot.x0, plot.x1), t, f)
+    finish(cv, y, ends, t, f)
 }
 
 /// The network: both speeds, each direction's average and highest, the traffic of the last five
@@ -688,7 +732,7 @@ pub fn network(name: &str, rates: &[(u64, u64)], total: Option<(u64, u64)>, t: &
 
     // Both curves on one chart with a round shared top.
     let top_rate = rate_scale(down_s.iter().chain(&up_s).copied().max().unwrap_or(0));
-    let plot = Chart { y, labels: [speed_text(top_rate), speed_text(0)], lo: 0.0, hi: top_rate as f32 }.frame(&mut cv, t, f);
+    let plot = Chart { y, labels: [speed_text(top_rate), speed_text(0)], lo: 0.0, hi: top_rate as f32, side: 0 }.frame(&mut cv, t, f);
     let curve_of = |series: &[u64]| plot.curve(series.iter().map(|&v| v as f32).collect());
     let (down_p, up_p) = (curve_of(&down_s), curve_of(&up_s));
     cv.fill_under(&down_p, plot.top, plot.bottom, down_c, if light { 0.22 } else { 0.30 });
@@ -713,6 +757,8 @@ struct Chart {
     labels: [String; 2],
     lo: f32,
     hi: f32,
+    /// Room for the labels, at least.
+    side: i32,
 }
 
 struct Plot {
@@ -729,7 +775,7 @@ impl Chart {
         let px = |v: f32| t.px(v);
         let labels = self.labels.map(|l| line(&l, f.small, t.light));
         let pad = px(PAD_X);
-        let (x0, x1) = (pad, cv.w - pad - labels[0].m.w.max(labels[1].m.w) - px(8.0));
+        let (x0, x1) = (pad, cv.w - pad - labels[0].m.w.max(labels[1].m.w).max(self.side) - px(8.0));
         let (top, bottom) = ((self.y + px(CHART_INSET)) as f32, (self.y + px(CHART_H) - px(CHART_INSET)) as f32);
         cv.hline(x0, x1, top as i32, t.stroke, 0.45, None);
         cv.hline(x0, x1, ((top + bottom) / 2.0).round() as i32, t.stroke, 0.5, Some((px(2.0).max(1), px(3.0).max(2))));
@@ -788,7 +834,7 @@ mod tests {
     }
 
     fn load<'a>(log: &'a [i32], memory: Option<(u64, u64)>) -> Reading<'a> {
-        Reading { name: "CPU", icon: Icon::Cpu, big: "43%".into(), hot: false, memory, vram: false, log, heat: None, top: Vec::new() }
+        Reading { name: "CPU", icon: Icon::Cpu, big: "43%".into(), hot: false, memory, vram: false, log, heat: None, warm: None, top: Vec::new() }
     }
 
     #[test]
@@ -801,6 +847,9 @@ mod tests {
         assert!(count(&plain, ONYX[7]) > 20);
         let hot = sensor(&Reading { heat: Some((celsius, None)), icon: Icon::Thermometer, ..load(&log, None) }, &t);
         assert_eq!(count(&hot, ONYX[7]), 0);
+        // With its temperature in the same widget: that one's figure and chart too, red when hot.
+        let warm = |hot| sensor(&Reading { warm: Some(Warm { big: "85 °C".into(), hot, log: &[80, 85], heat: (celsius, Some(80)) }), ..load(&log, None) }, &t);
+        assert!(warm(false).h > plain.h + 90 && count(&warm(true), ONYX[6]) > 40);
         let memory = sensor(&load(&log, Some((7 << 30, 12 << 30))), &t);
         assert!(memory.h > plain.h && count(&memory, ONYX[7]) > 20);
         let rows = vec![top::Row { name: "a program".into(), amount: "12%".into(), icon: None }; 3];

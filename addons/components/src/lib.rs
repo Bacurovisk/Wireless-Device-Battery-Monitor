@@ -178,15 +178,26 @@ fn number(busy: &[(Drive, i32)], warm: &[(Drive, i32)], id: &str) -> Option<usiz
     ids.iter().position(|i| *i == id).filter(|_| ids.len() > 1).map(|i| i + 1)
 }
 
+/// The ring of a load with its temperature shows the temperature.
+fn ring_warm() -> bool {
+    shared::number("JoinedRing", 0) == 1
+}
+
 /// The readings as BatteryHub takes them (docs/ADDONS.md, "Readings"). `joined`: a load and its
-/// temperature are one widget, the load's (#1367). `chosen`: the disks to show.
-fn readings(s: &Sample, joined: bool, chosen: &str) -> String {
+/// temperature are one widget, the load's (#1367). `ring_warm`: its ring shows the temperature.
+/// `chosen`: the disks to show.
+fn readings(s: &Sample, joined: bool, ring_warm: bool, chosen: &str) -> String {
     let mut all = Vec::new();
     let heat = |widget: &str, label: &str, c: i32| {
         format!(r#"{{"widget":"{widget}","text":"{}","label":"{label}","fill":{},"hot":{}}}"#, degrees(c.into()), c.clamp(0, 100), hot(c))
     };
+    // A load and its temperature in one widget; the user chooses which of them the ring shows.
+    let both = |p: i32, label: &str, c: i32| {
+        let ring = if ring_warm { format!(r#","ring":{{"label":"{label}","fill":{},"hot":{}}}"#, c.clamp(0, 100), hot(c)) } else { String::new() };
+        format!(r#""text":"{p}% {}","fill":{p},"hot":{}{ring}"#, degrees(c.into()), hot(c))
+    };
     let mut part = |load: &str, temp: &str, label: &str, percent: Option<i32>, celsius: Option<i32>| match (percent, celsius) {
-        (Some(p), Some(c)) if joined => all.push(format!(r#"{{"widget":"{load}","text":"{p}% {}","fill":{p},"hot":{}}}"#, degrees(c.into()), hot(c))),
+        (Some(p), Some(c)) if joined => all.push(format!(r#"{{"widget":"{load}",{}}}"#, both(p, label, c))),
         _ => {
             all.extend(percent.map(|p| format!(r#"{{"widget":"{load}","percent":{p}}}"#)));
             all.extend(celsius.map(|c| heat(temp, label, c)));
@@ -196,18 +207,18 @@ fn readings(s: &Sample, joined: bool, chosen: &str) -> String {
     part(GPU, GPU_TEMP, "GPU", s.gpu.map(|g| g.0), s.gpu_temp);
     all.extend(s.mem.map(|m| format!(r#"{{"widget":"{MEM}","percent":{}}}"#, m.0)));
     let (busy, warm) = (shown(&s.disks, chosen), shown(&s.disk_temps, chosen));
+    let which = |id: &str| number(&busy, &warm, id).map(|n| format!(" {n}")).unwrap_or_default();
     for (d, p) in &busy {
         let of = format!(r#"{{"widget":"{DISK}","item":"{}","name":"{} ({})""#, d.id, tr("Disk"), d.name);
         all.push(match warm.iter().find(|w| joined && w.0.id == d.id) {
-            Some(&(_, c)) => format!(r#"{of},"text":"{p}% {}","fill":{p},"hot":{}}}"#, degrees(c.into()), hot(c)),
+            Some(&(_, c)) => format!("{of},{}}}", both(*p, &format!("DISK{}", which(&d.id)), c)),
             None => format!(r#"{of},"percent":{p}}}"#),
         });
     }
     for (d, c) in warm.iter().filter(|w| !joined || !busy.iter().any(|b| b.0.id == w.0.id)) {
-        let which = number(&busy, &warm, &d.id).map(|n| format!(" {n}")).unwrap_or_default();
         all.push(format!(
-            r#"{{"widget":"{DISK_TEMP}","item":"{}","name":"{} ({})","text":"{}","label":"DISK{which}","fill":{},"hot":{}}}"#,
-            d.id, tr("Disk temperature"), d.name, degrees((*c).into()), c.clamp(&0, &100), hot(*c)
+            r#"{{"widget":"{DISK_TEMP}","item":"{}","name":"{} ({})","text":"{}","label":"DISK{}","fill":{},"hot":{}}}"#,
+            d.id, tr("Disk temperature"), d.name, degrees((*c).into()), which(&d.id), c.clamp(&0, &100), hot(*c)
         ));
     }
     if let Some((took, (down, up))) = s.net.filter(|n| !n.0.is_zero()) {
@@ -275,7 +286,7 @@ pub unsafe extern "C" fn bh_addon_run(folder: *const u16, len: usize, ctx: *mut 
     let (mut said, mut offered) = (String::new(), String::new());
     let (mut looked, mut listed) = (None, String::new());
     // How the readings are said, when they were said last, and whether the next one waits for nothing.
-    let look = || (shared::flag("Joined", false), shared::number("UpdateEvery", 2), shared::number("TemperatureUnit", 0), shared::number("HotTemperature", HOT), shared::setting(DISKS));
+    let look = || (shared::flag("Joined", false), shared::number("UpdateEvery", 2), shared::number("TemperatureUnit", 0), shared::number("HotTemperature", HOT), shared::setting(DISKS), ring_warm());
     let (mut looks, mut told, mut fresh) = (look(), Instant::now(), true);
     loop {
         let now = wanted();
@@ -321,7 +332,7 @@ pub unsafe extern "C" fn bh_addon_run(folder: *const u16, len: usize, ctx: *mut 
         if look() != looks {
             (looks, fresh) = (look(), true);
         }
-        let (line, open) = seen().as_ref().map_or_else(Default::default, |s| (readings(&s.now, looks.0, &looks.4), s.looked.is_some_and(|t| t.elapsed() < EVERY * 3)));
+        let (line, open) = seen().as_ref().map_or_else(Default::default, |s| (readings(&s.now, looks.0, looks.5, &looks.4), s.looked.is_some_and(|t| t.elapsed() < EVERY * 3)));
         // A card that is open shows more than the reading: it is drawn again with every one.
         // Said less often when the user wants it calmer (#1095); half a reading of slack.
         let calm = !fresh && !open && told.elapsed() + EVERY / 2 < Duration::from_secs(looks.1.into());
@@ -449,16 +460,19 @@ pub unsafe extern "C" fn bh_addon_draw(ask: *const Ask, ctx: *mut c_void, take: 
             draw::hand(ctx, take, &card.px, (card.w, card.h), 0, 0, &[], false)
         }
         3 | 4 if a.h > 0 && a.h <= 256 => {
-            let icon = match (a.key(), a.view) {
-                // A temperature with its part in it, and the number of its disk.
-                (key, 4) if icon_of(key, true) == Icon::Thermometer => icon::warm(icon_of(key, false), warm_number(key), a.h),
-                (key, view) => icon::icon(icon_of(key, view == 4), a.h),
-            };
+            let icon = icon_in(a.key(), a.view == 4, a.h);
             let px: Vec<u32> = icon.iter().map(|&a| a as u32 * 0x0101_0101).collect();
             draw::hand(ctx, take, &px, (a.h, a.h), 0, 0, &[], false)
         }
         _ => 0,
     }
+}
+
+/// The icon of the widget. Asked for with a label it is a temperature's: the thermometer with its part in it, and the
+/// number of its disk; so it is for a load whose ring shows its temperature.
+fn icon_in(widget: &str, labelled: bool, h: i32) -> Vec<u8> {
+    let part = icon_of(widget, false);
+    if labelled { icon::warm(part, warm_number(widget), h) } else { icon::icon(part, h) }
 }
 
 /// Which of the shown disks the widget is of, when there are more (as in `readings`).
@@ -495,10 +509,12 @@ fn hover(widget: &str, name: &str, look: &card::Look) -> Option<card::Card> {
         let blank = || vec![top::Row { name: "\u{2026}".into(), amount: String::new(), icon: None }; 3];
         if shared::flag("CardTopApps", false) { top::rows(what).unwrap_or_else(blank) } else { Vec::new() }
     };
-    let plain = card::Reading { name, icon: icon_of(widget, true), big: String::new(), hot: false, memory: None, vram: false, log: &[], heat: None, top: Vec::new() };
+    let plain = card::Reading { name, icon: icon_of(widget, true), big: String::new(), hot: false, memory: None, vram: false, log: &[], heat: None, warm: None, top: Vec::new() };
+    let joined = shared::flag("Joined", false);
+    let warm = |c: Option<i32>, log| c.filter(|_| joined).map(|c| card::Warm { big: degrees(c.into()), hot: hot(c), log, heat: (degrees, hot_from()) });
     let card = |r: card::Reading| Some(card::sensor(&r, look));
     match widget {
-        CPU => card(card::Reading { big: percent(s.now.cpu?), log: s.cpu.make_contiguous(), top: top(What::Cpu), ..plain }),
+        CPU => card(card::Reading { big: percent(s.now.cpu?), log: s.cpu.make_contiguous(), warm: warm(s.now.cpu_temp, s.cpu_temp.make_contiguous()), top: top(What::Cpu), ..plain }),
         MEM => {
             let (p, used, total) = s.now.mem?;
             card(card::Reading { big: percent(p), memory: Some((used, total)), log: s.mem.make_contiguous(), top: top(What::Ram), ..plain })
@@ -507,11 +523,13 @@ fn hover(widget: &str, name: &str, look: &card::Look) -> Option<card::Card> {
             let (p, used, total) = s.now.gpu?;
             // The usage, and the graphics memory as a bar, like the memory's card.
             let vram = (total > 0).then_some((used, total));
-            card(card::Reading { big: percent(p), memory: vram, vram: vram.is_some(), log: s.gpu.make_contiguous(), top: top(What::Gpu), ..plain })
+            card(card::Reading { big: percent(p), memory: vram, vram: vram.is_some(), log: s.gpu.make_contiguous(), warm: warm(s.now.gpu_temp, s.gpu_temp.make_contiguous()), top: top(What::Gpu), ..plain })
         }
         w if w.split('#').next() == Some(DISK) => {
             let (disk, busy) = disk_of(w, &s.now.disks)?;
-            card(card::Reading { big: percent(*busy), log: s.disks.get_mut(&disk.id)?.make_contiguous(), ..plain })
+            let heat = disk_of(w, &s.now.disk_temps).map(|d| d.1);
+            let temps = s.disk_temps.get_mut(&disk.id).map_or(&[][..], |l| l.make_contiguous());
+            card(card::Reading { big: percent(*busy), log: s.disks.get_mut(&disk.id)?.make_contiguous(), warm: warm(heat, temps), ..plain })
         }
         w if w.split('#').next() == Some(DISK_TEMP) => {
             let (disk, c) = disk_of(w, &s.now.disk_temps)?;
@@ -539,6 +557,7 @@ pub unsafe extern "C" fn bh_addon_manifest(buf: *mut u8, cap: usize) -> usize {
   {"kind":"cycle","key":"TemperatureUnit","glyph":"E9CA","name":"Temperature unit","values":[0,1],"names":["°C","°F"],"default":0},
   {"kind":"cycle","key":"HotTemperature","glyph":"E7BA","name":"Turn red from","values":[0,60,65,70,75,80,85,90],"names":["Never"],"suffix":" °C","default":80},
   {"kind":"toggle","key":"Joined","glyph":"E71B","name":"Load and temperature in one widget","default":0},
+  {"kind":"cycle","key":"JoinedRing","glyph":"EA3A","name":"In one widget, the ring shows","values":[0,1],"names":["Load","Temperature"],"default":0},
   {"kind":"cycle","key":"UpdateEvery","glyph":"E916","name":"New values every","values":[2,5,10,30],"suffix":" s","default":2},
   {"kind":"several","key":"Disks","glyph":"EDA2","name":"Disks to show"}],
  "note":"These widgets read the sensors of this PC: processor, graphics card, memory and network. Switch each one on here or in My taskbar.",
@@ -568,16 +587,16 @@ mod tests {
     fn a_reading_is_said_in_batteryhubs_protocol() {
         let s = Sample { cpu: Some(12), cpu_temp: Some(85), net: Some((Duration::from_secs(2), (4096, 0))), ..Default::default() };
         assert_eq!(
-            readings(&s, false, ""),
+            readings(&s, false, false, ""),
             concat!(
                 r#"{"readings":[{"widget":"cpu","percent":12},{"widget":"cpu-temp","text":"85 °C","label":"CPU","fill":85,"hot":true},"#,
                 r#"{"widget":"net","text":"↑ 0B/s\n↓ 2.0K/s","room":["888M/s","88.8M/s","88,8M/s"]}]}"#
             )
         );
-        assert_eq!(readings(&Sample::default(), true, ""), r#"{"readings":[]}"#);
+        assert_eq!(readings(&Sample::default(), true, false, ""), r#"{"readings":[]}"#);
         let s = Sample { gpu: Some((2, 1, 4)), gpu_temp: Some(42), cpu: Some(6), disks: vec![(drive("a", true), 37)], ..Default::default() };
         assert_eq!(
-            readings(&s, true, ""),
+            readings(&s, true, false, ""),
             concat!(
                 r#"{"readings":[{"widget":"cpu","percent":6},{"widget":"gpu","text":"2% 42 °C","fill":2,"hot":false},"#,
                 r#"{"widget":"disk","item":"a","name":"Disk (Drive a)","percent":37}]}"#
@@ -585,21 +604,23 @@ mod tests {
         );
         let s = Sample { disks: vec![(drive("a", true), 1), (drive("b", false), 2)], ..Default::default() };
         let (one, two) = (r#"{"widget":"disk","item":"a","name":"Disk (Drive a)","percent":1}"#, r#"{"widget":"disk","item":"b","name":"Disk (Drive b)","percent":2}"#);
-        assert_eq!(readings(&s, false, ""), format!(r#"{{"readings":[{one}]}}"#));
-        assert_eq!(readings(&s, false, "b"), format!(r#"{{"readings":[{two}]}}"#));
-        assert_eq!(readings(&s, false, "b,a"), format!(r#"{{"readings":[{one},{two}]}}"#));
+        assert_eq!(readings(&s, false, false, ""), format!(r#"{{"readings":[{one}]}}"#));
+        assert_eq!(readings(&s, false, false, "b"), format!(r#"{{"readings":[{two}]}}"#));
+        assert_eq!(readings(&s, false, false, "b,a"), format!(r#"{{"readings":[{one},{two}]}}"#));
         assert_eq!(["disk#a", "disk#b", "disk#X"].map(|w| disk_of(w, &s.disks).map(|d| d.1)), [Some(1), Some(2), None]);
         // Two warm ones are told apart, one alone is just warm; joined they go with the loads.
         let s = Sample { disk_temps: vec![(drive("b", true), 39), (drive("a", false), 46)], ..s };
         let heat = |id: &str, which: &str, c: i32| format!(r#"{{"widget":"disk-temp","item":"{id}","name":"Disk temperature (Drive {id})","text":"{c} °C","label":"DISK{which}","fill":{c},"hot":false}}"#);
-        assert_eq!(readings(&s, false, "b,a"), format!(r#"{{"readings":[{one},{two},{},{}]}}"#, heat("a", " 1", 46), heat("b", " 2", 39)));
-        assert_eq!(readings(&s, false, "b"), format!(r#"{{"readings":[{two},{}]}}"#, heat("b", "", 39)));
+        assert_eq!(readings(&s, false, false, "b,a"), format!(r#"{{"readings":[{one},{two},{},{}]}}"#, heat("a", " 1", 46), heat("b", " 2", 39)));
+        assert_eq!(readings(&s, false, false, "b"), format!(r#"{{"readings":[{two},{}]}}"#, heat("b", "", 39)));
         // Many disks, some without a sensor: the temperature has the number of its disk's load.
         let many: Vec<_> = (0..20).map(|n| (drive(&format!("{n:02}"), false), n)).collect();
         let warm: Vec<_> = many.iter().filter(|d| d.1 % 2 == 1).cloned().collect();
         assert_eq!(warm.iter().map(|d| number(&many, &warm, &d.0.id).unwrap()).collect::<Vec<_>>(), (1..=10).map(|n| n * 2).collect::<Vec<_>>());
         assert_eq!((number(&[], &warm, "19"), number(&[], &warm[..1], "01")), (Some(10), None));
-        assert_eq!(readings(&s, true, "b"), r#"{"readings":[{"widget":"disk","item":"b","name":"Disk (Drive b)","text":"2% 39 °C","fill":2,"hot":false}]}"#);
+        assert_eq!(readings(&s, true, false, "b"), r#"{"readings":[{"widget":"disk","item":"b","name":"Disk (Drive b)","text":"2% 39 °C","fill":2,"hot":false}]}"#);
+        // The ring of such a one can show the temperature.
+        assert_eq!(readings(&s, true, true, "b"), r#"{"readings":[{"widget":"disk","item":"b","name":"Disk (Drive b)","text":"2% 39 °C","fill":2,"hot":false,"ring":{"label":"DISK","fill":39,"hot":false}}]}"#);
     }
 
     #[test]
@@ -618,6 +639,8 @@ mod tests {
     fn each_widget_has_an_icon_and_a_card() {
         assert_eq!(icon_of(CPU_TEMP, true), Icon::Thermometer);
         assert_eq!(icon_of(CPU_TEMP, false), Icon::Cpu);
+        assert_eq!(icon_in(GPU, true, 16), icon_in(GPU_TEMP, true, 16));
+        assert_ne!(icon_in(GPU, true, 16), icon_in(GPU, false, 16));
         let look = card::Look::new(&[0x202020, 0xffffff, 0x808080, 0x303030, 0x00ff00, 0xff0000, 0x0000ff, 0x404040], false, 1.0).unwrap();
         *seen() = Some(Seen { now: Sample { cpu: Some(4), mem: Some((5, 1 << 30, 8 << 30)), gpu: Some((6, 0, 0)), cpu_temp: Some(50), gpu_temp: Some(51), net: None, disks: vec![(drive("a", true), 7), (drive("D", false), 8)], disk_temps: vec![(drive("a", true), 40)] }, disks: ["a", "D"].map(|d| (d.to_owned(), VecDeque::from([7]))).into(), disk_temps: [("a".to_owned(), VecDeque::from([40]))].into(), ..Default::default() });
         for w in [CPU, MEM, GPU, CPU_TEMP, GPU_TEMP, NET, "disk#a", "disk#D", "disk-temp#a"] {

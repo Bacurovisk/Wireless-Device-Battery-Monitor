@@ -282,6 +282,7 @@ pub(super) struct Row {
 /// What an add-on reads, for BatteryHub to show in the widgets' own style: a level (`percent`), or
 /// a `text` (two lines: a block; a line may start with an arrow). `fill`: how far its ring is
 /// round, `label`: what the icon says beside the picture. `room`: the widest texts there can be. `hot`: red.
+/// `ring`: what the ring shows instead, and the icon in it.
 #[derive(Clone, Default, PartialEq)]
 pub(super) struct Reading {
     pub percent: Option<i32>,
@@ -290,6 +291,7 @@ pub(super) struct Reading {
     pub label: String,
     pub fill: Option<i32>,
     pub hot: bool,
+    pub ring: Option<Box<Reading>>,
 }
 
 /// What each add-on said: the widgets it shows now, with their names, its readings, and its menu.
@@ -406,7 +408,8 @@ fn reading_in(o: &JsonObject, text: &dyn Fn(&JsonObject, &str) -> String) -> Rea
     let number = |k: &str| o.GetNamedNumber(&HSTRING::from(k)).ok().map(|v| v.round().clamp(0.0, 100.0) as i32);
     let flag = |k: &str, unsaid: bool| o.GetNamedBoolean(&HSTRING::from(k)).unwrap_or(unsaid);
     let room = o.GetNamedArray(&HSTRING::from("room")).ok().map(|a| (0..a.Size().unwrap_or(0).min(8)).filter_map(|i| a.GetStringAt(i).ok()).map(|t| t.to_string().chars().take(40).collect()).collect());
-    Reading { percent: number("percent"), text: text(o, "text"), room: room.unwrap_or_default(), label: text(o, "label"), fill: number("fill"), hot: flag("hot", false) }
+    let ring = o.GetNamedObject(&HSTRING::from("ring")).ok().map(|r| Box::new(Reading { fill: r.GetNamedNumber(&HSTRING::from("fill")).ok().map(|v| v.round().clamp(0.0, 100.0) as i32), label: text(&r, "label"), hot: r.GetNamedBoolean(&HSTRING::from("hot")).unwrap_or(false), ..Default::default() }));
+    Reading { percent: number("percent"), text: text(o, "text"), room: room.unwrap_or_default(), label: text(o, "label"), fill: number("fill"), hot: flag("hot", false), ring }
 }
 
 /// What the add-on says of the reading BatteryHub calls `key`.

@@ -609,6 +609,8 @@ reading. The widgets without one are drawn by the program, as below.
   that draws its icons draws it into the one of view 4 (asked for again when the label changes); otherwise
   BatteryHub cuts up to three letters into the corner of the icon. `fill`: how far the ring goes round. The user switches
   the values of all add-ons on and off for each style (off in rings until switched on). `hot`: in red.
+- `ring`: what the ring shows in ring style, if not the same: `{"widget": "load", "text": "12% 55 \u00b0C", "fill": 12,
+  "ring": {"fill": 55, "label": "CPU", "hot": false}}` has the load behind its icon everywhere, and the temperature as a ring.
 - In the style *Icon only* the icon stands alone, whatever the reading is; it is red when `hot`.
 - `room`: the widest texts there can be, so that the widget does not change its width all the time.
 
