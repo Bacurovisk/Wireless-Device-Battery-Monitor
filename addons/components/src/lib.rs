@@ -164,7 +164,7 @@ fn disk_of<'a>(widget: &str, disks: &'a [(Drive, i32)]) -> Option<&'a (Drive, i3
 }
 
 /// Those of `all` the user wants to see, in the order BatteryHub counts widgets with one icon: so
-/// "TEMP 2" is the disk whose load has the 2.
+/// "DISK 2" is the disk whose load has the 2.
 fn shown(all: &[(Drive, i32)], chosen: &str) -> Vec<(Drive, i32)> {
     let drives: Vec<Drive> = all.iter().map(|d| d.0.clone()).collect();
     let mut out: Vec<_> = all.iter().zip(disks::wanted(&drives, chosen)).filter(|d| d.1).map(|d| d.0.clone()).collect();
@@ -177,10 +177,10 @@ fn shown(all: &[(Drive, i32)], chosen: &str) -> Vec<(Drive, i32)> {
 fn readings(s: &Sample, joined: bool, chosen: &str) -> String {
     let mut all = Vec::new();
     let heat = |widget: &str, label: &str, c: i32| {
-        format!(r#"{{"widget":"{widget}","text":"{}","label":"{label}","caption":"TEMP","fill":{},"hot":{},"beside":true}}"#, degrees(c.into()), c.clamp(0, 100), hot(c))
+        format!(r#"{{"widget":"{widget}","text":"{}","label":"{label}","fill":{},"hot":{}}}"#, degrees(c.into()), c.clamp(0, 100), hot(c))
     };
     let mut part = |load: &str, temp: &str, label: &str, percent: Option<i32>, celsius: Option<i32>| match (percent, celsius) {
-        (Some(p), Some(c)) if joined => all.push(format!(r#"{{"widget":"{load}","text":"{p}% {}","fill":{p},"hot":{},"beside":true}}"#, degrees(c.into()), hot(c))),
+        (Some(p), Some(c)) if joined => all.push(format!(r#"{{"widget":"{load}","text":"{p}% {}","fill":{p},"hot":{}}}"#, degrees(c.into()), hot(c))),
         _ => {
             all.extend(percent.map(|p| format!(r#"{{"widget":"{load}","percent":{p}}}"#)));
             all.extend(celsius.map(|c| heat(temp, label, c)));
@@ -193,7 +193,7 @@ fn readings(s: &Sample, joined: bool, chosen: &str) -> String {
     for (d, p) in &busy {
         let of = format!(r#"{{"widget":"{DISK}","item":"{}","name":"{} ({})""#, d.id, tr("Disk"), d.name);
         all.push(match warm.iter().find(|w| joined && w.0.id == d.id) {
-            Some(&(_, c)) => format!(r#"{of},"text":"{p}% {}","fill":{p},"hot":{},"beside":true}}"#, degrees(c.into()), hot(c)),
+            Some(&(_, c)) => format!(r#"{of},"text":"{p}% {}","fill":{p},"hot":{}}}"#, degrees(c.into()), hot(c)),
             None => format!(r#"{of},"percent":{p}}}"#),
         });
     }
@@ -201,7 +201,7 @@ fn readings(s: &Sample, joined: bool, chosen: &str) -> String {
         // Which of them, when there are more.
         let which = if warm.len() > 1 { format!(" {}", n + 1) } else { String::new() };
         all.push(format!(
-            r#"{{"widget":"{DISK_TEMP}","item":"{}","name":"{} ({})","text":"{}","label":"DISK{which}","caption":"TEMP{which}","fill":{},"hot":{},"beside":true}}"#,
+            r#"{{"widget":"{DISK_TEMP}","item":"{}","name":"{} ({})","text":"{}","label":"DISK{which}","fill":{},"hot":{}}}"#,
             d.id, tr("Disk temperature"), d.name, degrees((*c).into()), c.clamp(&0, &100), hot(*c)
         ));
     }
@@ -452,7 +452,7 @@ pub unsafe extern "C" fn bh_addon_draw(ask: *const Ask, ctx: *mut c_void, take: 
     }
 }
 
-/// `labelled`: "CPU" or "GPU" stands beside it, so a temperature is a thermometer.
+/// `labelled`: "CPU" or "GPU" stands by it, so a temperature is a thermometer.
 fn icon_of(widget: &str, labelled: bool) -> Icon {
     match widget.split('#').next().unwrap_or(widget) {
         CPU_TEMP | GPU_TEMP | DISK_TEMP if labelled => Icon::Thermometer,
@@ -553,7 +553,7 @@ mod tests {
         assert_eq!(
             readings(&s, false, ""),
             concat!(
-                r#"{"readings":[{"widget":"cpu","percent":12},{"widget":"cpu-temp","text":"85 °C","label":"CPU","caption":"TEMP","fill":85,"hot":true,"beside":true},"#,
+                r#"{"readings":[{"widget":"cpu","percent":12},{"widget":"cpu-temp","text":"85 °C","label":"CPU","fill":85,"hot":true},"#,
                 r#"{"widget":"net","text":"↑ 0B/s\n↓ 2.0K/s","room":["888M/s","88.8M/s","88,8M/s"]}]}"#
             )
         );
@@ -562,7 +562,7 @@ mod tests {
         assert_eq!(
             readings(&s, true, ""),
             concat!(
-                r#"{"readings":[{"widget":"cpu","percent":6},{"widget":"gpu","text":"2% 42 °C","fill":2,"hot":false,"beside":true},"#,
+                r#"{"readings":[{"widget":"cpu","percent":6},{"widget":"gpu","text":"2% 42 °C","fill":2,"hot":false},"#,
                 r#"{"widget":"disk","item":"a","name":"Disk (Drive a)","percent":37}]}"#
             )
         );
@@ -574,10 +574,10 @@ mod tests {
         assert_eq!(["disk#a", "disk#b", "disk#X"].map(|w| disk_of(w, &s.disks).map(|d| d.1)), [Some(1), Some(2), None]);
         // Two warm ones are told apart, one alone is just warm; joined they go with the loads.
         let s = Sample { disk_temps: vec![(drive("b", true), 39), (drive("a", false), 46)], ..s };
-        let heat = |id: &str, which: &str, c: i32| format!(r#"{{"widget":"disk-temp","item":"{id}","name":"Disk temperature (Drive {id})","text":"{c} °C","label":"DISK{which}","caption":"TEMP{which}","fill":{c},"hot":false,"beside":true}}"#);
+        let heat = |id: &str, which: &str, c: i32| format!(r#"{{"widget":"disk-temp","item":"{id}","name":"Disk temperature (Drive {id})","text":"{c} °C","label":"DISK{which}","fill":{c},"hot":false}}"#);
         assert_eq!(readings(&s, false, "b,a"), format!(r#"{{"readings":[{one},{two},{},{}]}}"#, heat("a", " 1", 46), heat("b", " 2", 39)));
         assert_eq!(readings(&s, false, "b"), format!(r#"{{"readings":[{two},{}]}}"#, heat("b", "", 39)));
-        assert_eq!(readings(&s, true, "b"), r#"{"readings":[{"widget":"disk","item":"b","name":"Disk (Drive b)","text":"2% 39 °C","fill":2,"hot":false,"beside":true}]}"#);
+        assert_eq!(readings(&s, true, "b"), r#"{"readings":[{"widget":"disk","item":"b","name":"Disk (Drive b)","text":"2% 39 °C","fill":2,"hot":false}]}"#);
     }
 
     #[test]

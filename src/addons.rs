@@ -721,16 +721,18 @@ mod tests {
         sources(Path::new("src"), &mut files);
         sources(Path::new("installer/src"), &mut files);
         let mut found = Vec::new();
+        // The switch for the values of all add-ons names what most of them are, so that it is found.
+        let switch = "Show temperatures and percentages (add-ons only)";
         for f in files.iter().filter(|f| !f.components().any(|c| c.as_os_str() == "drivers")) {
             let src = std::fs::read_to_string(f).unwrap();
             let own = src.split("\n#[cfg(test)]\nmod ").next().unwrap().split("\r\n#[cfg(test)]\r\nmod ").next().unwrap();
-            for (n, line) in own.lines().enumerate().filter(|l| !l.1.trim_start().starts_with("Official { id:") && !l.1.contains("DeviceKind::")) {
+            for (n, line) in own.lines().enumerate().filter(|l| !l.1.trim_start().starts_with("Official { id:") && !l.1.contains("DeviceKind::") && !l.1.contains(switch)) {
                 let low = line.to_lowercase();
                 found.extend(theirs.iter().filter(|t| low.contains(t.as_str())).map(|t| format!("{}:{}: {t}", f.display(), n + 1)));
             }
         }
         // Nor are their texts among BatteryHub's: beside the catalogue's, each add-on brings its own.
-        let texts = include_str!("../lang/en.txt").lines().filter(|l| !OFFICIAL.iter().any(|o| l.starts_with(o.description)));
+        let texts = include_str!("../lang/en.txt").lines().filter(|l| !OFFICIAL.iter().any(|o| l.starts_with(o.description)) && !l.starts_with(switch));
         found.extend(texts.flat_map(|l| theirs.iter().filter(|t| !t.starts_with('"') && l.to_lowercase().contains(t.as_str())).map(move |t| format!("lang/en.txt: {t}: {l}"))));
         assert!(found.is_empty(), "belongs in an add-on:\n{}", found.join("\n"));
     }

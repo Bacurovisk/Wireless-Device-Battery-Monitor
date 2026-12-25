@@ -1857,6 +1857,12 @@ pub fn append_device_menus(
                     previews[i] = Some(defaults);
                 }
             }
+            // Not for an add-on's device (the add-on reads it), nor for an Xbox controller by its slot: another
+            // controller can get that number.
+            if !sys && (d.hw.is_some() || d.via == "Bluetooth") && !d.key.starts_with("addon:") {
+                let _ = AppendMenuW(sub, MF_STRING, id(ITEM_DONT_READ), &hs(&tr("Don't read this device")));
+                icons.set(sub, id(ITEM_DONT_READ) as u32, false, glyph::NO_BATTERY);
+            }
 
             let n = windows::Win32::UI::WindowsAndMessaging::GetMenuItemCount(Some(menu));
             let label = if hidden.contains(&d.key) {
@@ -2023,12 +2029,6 @@ pub fn device_setting_rows(settings_key: &str, d: &DeviceStatus) -> Vec<SettingR
         add(glyph::SYNC, n_("Ask to join devices with the same name"),
             n_("A device connected two ways (for example Bluetooth and a receiver) can be offered as one. This applies to all devices."),
             toggle(ITEM_SAME_NAME_PROMPT, same_name_prompt(settings_key)));
-        // Not for an add-on's device (the add-on reads it), nor for an Xbox controller by its slot: another
-        // controller can get that number.
-        if (d.hw.is_some() || d.via == "Bluetooth") && !d.key.starts_with("addon:") {
-            add(glyph::NO_BATTERY, n_("Don't read this device"), n_("BatteryHub no longer asks this device for its level."),
-                toggle(ITEM_DONT_READ, false));
-        }
     }
     rows
 }

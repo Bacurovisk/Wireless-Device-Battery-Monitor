@@ -521,6 +521,7 @@ const ID_SOUND_TEST: usize = 222;
 const ID_SOUND_RESET: usize = 223;
 const ID_SHOW_BAR: usize = 224;
 const ID_SHOW_PERCENT: usize = 225;
+const ID_SHOW_VALUES: usize = 227;
 const ID_CAPTIONS: usize = 226;
 const ID_FLOAT_FULLSCREEN: usize = 61_082;
 const ID_FLOAT_MONITORS: usize = 61_083;
@@ -813,6 +814,9 @@ struct App {
     percent_off: bool,
     /// "Show battery percentage" turned on in the ring style.
     ring_percent: bool,
+    /// The same two for what the add-ons say (`ID_SHOW_VALUES`).
+    values_off: bool,
+    ring_values: bool,
     /// Show battery level bar beside the icon/ring.
     show_bar: bool,
     /// "Captions for devices of the same kind" turned off.
@@ -1190,13 +1194,26 @@ struct Look {
     percent_off: bool,
     ring_percent: bool,
     show_bar: bool,
+    values_off: bool,
+    ring_values: bool,
     /// Devices and sensors with "Show on the taskbar" turned off.
     hidden: HashSet<String>,
 }
 
 /// The registry names of a look's switches.
-const LOOK_VALUES: [&str; 9] =
-    ["WidgetStyle", "CompactWidget", "WidgetBackground", "ConnectionIcons", "ChargingAnimation", "LevelColors", "HidePercent", "RingPercent", "ShowBar"];
+const LOOK_VALUES: [&str; 11] =
+    ["WidgetStyle", "CompactWidget", "WidgetBackground", "ConnectionIcons", "ChargingAnimation", "LevelColors", "HidePercent", "RingPercent", "ShowBar", "HideValues", "RingValues"];
+
+/// A switch of a look saved under `key`. Before the add-ons' values had a switch of their own, the
+/// one of the battery percentage was for them too.
+fn look_switch(key: &str, name: &str) -> Option<bool> {
+    let read = |name: &str| batteryhub::util::reg_get_dword(key, name).map(|v| v != 0);
+    read(name).or_else(|| match name {
+        "HideValues" => read("HidePercent"),
+        "RingValues" => read("RingPercent"),
+        _ => None,
+    })
+}
 
 impl Look {
     /// "Show battery percentage" as the style in use has it.
@@ -1204,19 +1221,24 @@ impl Look {
         if self.ring { self.ring_percent } else { !self.percent_off }
     }
 
-    fn switches(&self) -> [bool; 9] {
-        [self.ring, self.compact, self.background, self.badges, self.charge_anim, self.level_colors, self.percent_off, self.ring_percent, self.show_bar]
+    /// The same for the add-ons' values.
+    fn values(&self) -> bool {
+        if self.ring { self.ring_values } else { !self.values_off }
     }
 
-    fn from_switches([ring, compact, background, badges, charge_anim, level_colors, percent_off, ring_percent, show_bar]: [bool; 9], hidden: HashSet<String>) -> Look {
-        Look { ring, compact, background, badges, charge_anim, level_colors, percent_off, ring_percent, show_bar, hidden }
+    fn switches(&self) -> [bool; 11] {
+        [self.ring, self.compact, self.background, self.badges, self.charge_anim, self.level_colors, self.percent_off, self.ring_percent, self.show_bar, self.values_off, self.ring_values]
+    }
+
+    fn from_switches([ring, compact, background, badges, charge_anim, level_colors, percent_off, ring_percent, show_bar, values_off, ring_values]: [bool; 11], hidden: HashSet<String>) -> Look {
+        Look { ring, compact, background, badges, charge_anim, level_colors, percent_off, ring_percent, show_bar, values_off, ring_values, hidden }
     }
 }
 
 /// The look saved for a widget under `key`; what it has not saved is the main widget's (`base`).
 fn load_look(key: &str, base: &Look) -> Look {
     let main = base.switches();
-    let switches = std::array::from_fn(|i| batteryhub::util::reg_get_dword(key, LOOK_VALUES[i]).map_or(main[i], |v| v != 0));
+    let switches = std::array::from_fn(|i| look_switch(key, LOOK_VALUES[i]).unwrap_or(main[i]));
     let mut hidden = base.hidden.clone();
     for (device, hide) in settings::hidden_overrides(key) {
         if hide {
@@ -2254,28 +2276,31 @@ fn inked(m: &Mask) -> Mask {
     Mask { w: m.w, h: bottom - top + 1, a: m.a[(top * m.w) as usize..((bottom + 1) * m.w) as usize].to_vec() }
 }
 
-/// How much a captioned icon over a level may stand out above the others, `h` being their height.
-fn sticks_out(h: i32) -> i32 {
-    h / 6 + 1
-}
-
-/// The icon of a reading with the caption its add-on gives it under it. `low`: both together hardly
-/// taller than the icon alone, with a gap below, where the level stands under them.
-fn icon_over(d: &DeviceStatus, caption: &str, font: HFONT, caption_font: HFONT, low: bool, light: bool) -> Mask {
-    let text = inked(&mask(caption, caption_font, light));
-    let full = mask(&DeviceKind::Mouse.glyph().to_string(), font, light).h.max(8);
-    let n = if low { (full - text.h - 1).max(8) } else { full };
-    let slot = drawn::slot_of(d);
-    let icon = drawn::icon(slot, drawn::ICON, n).unwrap_or_else(|| {
-        let g = inked(&mask(&drawn::glyph(slot).to_string(), font, light));
-        if low { scale_mask(&g, n as f32 / g.h.max(1) as f32) } else { g }
-    });
-    let mut both = stack_masks(&icon, &text, 1);
-    if low {
-        both.h = full + sticks_out(full);
-        both.a.resize((both.w * both.h) as usize, 0);
-    }
-    both
+/// The icon of a reading with its label cut into the lower right of it: up to three letters, or for a
+/// longer one ("DISK 2") the widget's own icon, small, with the label's number. `room`: the most width
+/// there is for both.
+fn labelled(d: &DeviceStatus, label: &str, font: HFONT, caption_font: HFONT, room: Option<i32>, light: bool) -> Mask {
+    let icon = reading_icon(d, drawn::BARE, font, light);
+    let text = |t: String| inked(&mask(&t, caption_font, light));
+    let own = if label.chars().count() > 3 { drawn::icon(drawn::slot_of(d), drawn::ICON, (icon.h * 5 / 8).max(6)).map(|i| inked(&i)) } else { None };
+    let mark = match own {
+        None => text(label.chars().take(3).collect()),
+        Some(own) => {
+            let number: String = label.chars().filter(char::is_ascii_digit).take(2).collect();
+            let n = if number.is_empty() { Mask { w: 0, h: 0, a: Vec::new() } } else { text(number) };
+            let (w, h) = (own.w + (n.w > 0) as i32 + n.w, own.h.max(n.h));
+            let blank = Mask { w, h, a: vec![0; (w * h) as usize] };
+            overlay_mask(&overlay_mask(&blank, &own, 0, h - own.h), &n, w - n.w, h - n.h)
+        }
+    };
+    // It takes the right half of the icon and what it needs beyond, so the left half stays whole.
+    let most = room.map_or(i32::MAX, |r| r - icon.w / 2);
+    let mark = if mark.w > most { scale_mask(&mark, most as f32 / mark.w as f32) } else { mark };
+    // Its foot on that of the icon, not a pixel lower.
+    let mark = stack_masks(&mark, &Mask { w: 0, h: 0, a: Vec::new() }, 1);
+    let w = icon.w.max(icon.w / 2 + mark.w);
+    let wide = Mask { w, h: icon.h, a: vec![0; (w * icon.h) as usize] };
+    captioned(&overlay_mask(&wide, &icon, 0, 0), &mark)
 }
 
 fn device_icon(d: &DeviceStatus, font: HFONT, light: bool) -> Mask {
@@ -3097,7 +3122,7 @@ impl App {
             let glyph = if d.is_system() { Some(drawn::glyph(slot)) } else { addon_host::device_said(&d.key).map(|s| s.icon.map_or(' ', |i| i.0)) };
             // Not one it draws whole, nor one with a picture of the user's.
             // Nor one whose add-on writes under the icon what it is.
-            let plain = !drawn::draws(slot) && self.dev_look(&d.key).icon.is_none() && drawn::reading(&d.key).is_none_or(|r| r.caption.is_empty());
+            let plain = !drawn::draws(slot) && self.dev_look(&d.key).icon.is_none() && drawn::reading(&d.key).is_none_or(|r| r.label.is_empty());
             let Some(glyph) = glyph.filter(|_| plain) else { continue };
             icons.push((d.key.clone(), drawn::icon(slot, drawn::ICON, 16).map_or(Err(glyph), |m| Ok(m.a))));
         }
@@ -3119,10 +3144,16 @@ impl App {
         captioned(&icon, &if size < 1.0 { scale_mask(&number, size) } else { number })
     }
 
-    /// The icon of `d` where there is no ring: with its add-on's caption, or its number.
-    fn icon_of(&mut self, d: &DeviceStatus, icons: HFONT, caption_font: HFONT, vertical: bool, light: bool) -> Mask {
-        match drawn::reading(&d.key).filter(|r| !r.caption.is_empty()) {
-            Some(r) => icon_over(d, &r.caption, icons, caption_font, vertical || (self.compact && !self.show_bar && !self.percent_off), light),
+    /// Whether the value of `d` is left out: an add-on's by a switch of its own.
+    fn value_off(&self, d: &DeviceStatus) -> bool {
+        let shown = if d.is_system() || addon_host::is_device_key(&d.key) { (self.ring_values, !self.values_off) } else { (self.ring_percent, !self.percent_off) };
+        !if self.ring { shown.0 } else { shown.1 }
+    }
+
+    /// The icon of `d` where there is no ring: with its label, or its number.
+    fn icon_of(&mut self, d: &DeviceStatus, icons: HFONT, caption_font: HFONT, light: bool) -> Mask {
+        match drawn::reading(&d.key).filter(|r| !r.label.is_empty()) {
+            Some(r) => labelled(d, &r.label, icons, caption_font, None, light),
             None => self.numbered(d, device_icon(d, icons, light), caption_font, light),
         }
     }
@@ -3656,7 +3687,6 @@ impl App {
         };
         // Ring style: the icon a size between the strip's icons and the bolt, to fit inside the ring.
         let ring_font = if self.ring { self.ring_font(s) } else { bolt };
-        let icon_only = self.percent_off && !self.ring && !self.show_bar;
         let mut pieces: Vec<Piece> = Vec::new();
         for (i, it) in items.iter().enumerate() {
             let Some(d) = &it.dev else {
@@ -3724,11 +3754,12 @@ impl App {
                 continue;
             }
             if let Some(r) = drawn::reading(&d.key).filter(|r| r.percent.is_none()) {
-                if r.text.contains('\n') && !icon_only {
+                let off = self.value_off(d);
+                if r.text.contains('\n') && (self.ring || !off) {
                     // One picture of its own, so the compact style leaves it as it is; there the
                     // block is as tall as the other items' icon and level lines together. A vertical
                     // taskbar has the compact style's two lines everywhere, so it reuses it.
-                    let compact = (vertical || self.compact) && !self.ring && !self.show_bar && !self.percent_off && items.len() > 1;
+                    let compact = (vertical || self.compact) && !self.ring && !self.show_bar && items.len() > 1;
                     let font = if compact { text } else { speed_font };
                     let height = compact.then(|| {
                         let icon_h = mask(&DeviceKind::Mouse.glyph().to_string(), icons, light).h.max(8);
@@ -3741,9 +3772,10 @@ impl App {
                 }
                 let value = self.steady_level(&d.key, &r.text, r.fill.unwrap_or(0), text, light);
                 let Some(fill) = r.fill.filter(|_| self.ring) else {
+                    let icon_only = off && (r.fill.is_none() || !self.show_bar);
                     let mut icon_piece = match custom_piece(Some(i), kept.icon.as_deref(), px(24.0), own, alpha, px(5.0)) {
                         Some(p) => p,
-                        None => Piece::new(Some(i), self.icon_of(d, icons, caption_font, vertical, light), if icon_only && r.hot { red } else { own }, alpha, px(5.0)),
+                        None => Piece::new(Some(i), self.icon_of(d, icons, caption_font, light), if icon_only && r.hot { red } else { own }, alpha, px(5.0)),
                     };
                     icon_piece.glow = glow;
                     pieces.push(icon_piece);
@@ -3751,26 +3783,26 @@ impl App {
                         continue;
                     }
                     pieces.push(match r.fill.filter(|_| self.show_bar) {
-                        Some(fill) => Piece::block(Some(i), &level_bar((!self.percent_off).then_some((value, tint(r.hot))), fill, fg, tint(r.hot), s, vertical), alpha, 0),
+                        Some(fill) => Piece::block(Some(i), &level_bar((!off).then_some((value, tint(r.hot))), fill, fg, tint(r.hot), s, vertical), alpha, 0),
                         None => Piece::new(Some(i), value, tint(r.hot), alpha, 0),
                     });
                     continue;
                 };
-                // In ring style the ring shows how far it is; the reading and its label stand beside it.
-                let color = if r.hot { red } else { own };
-                let view = if r.label.is_empty() { drawn::ICON } else { drawn::BARE };
-                let (base, arc) = ring_masks_with(&self.numbered(d, reading_icon(d, view, ring_font, light), caption_font, light), px(28.0), (2.5 * s).max(2.0), fill as f32 / 100.0, 0.0, 1.0);
-                let mut p = Piece::new(Some(i), base, icon_tint(r.hot), alpha, px(4.0));
+                // In ring style the ring shows how far it is, round the icon and its label; the reading stands beside it.
+                // It goes round to a new value, and over to the red, like a battery's.
+                let now = Instant::now();
+                let fill = ring_step(&mut self.rings, &d.key, fill as f32 / 100.0, now);
+                let hot = ring_step(&mut self.rings, &format!("{}/hot", d.key), r.hot as u8 as f32, now);
+                let color = mix_color(own, red, hot);
+                let icon = if r.label.is_empty() { self.numbered(d, reading_icon(d, drawn::ICON, ring_font, light), caption_font, light) } else { labelled(d, &r.label, ring_font, caption_font, Some(px(20.0)), light) };
+                let (base, arc) = ring_masks_with(&icon, px(28.0), (2.5 * s).max(2.0), fill, 0.0, 1.0);
+                let mut p = Piece::new(Some(i), base, mix_color(icon_tint(false), icon_tint(true), hot), alpha, px(4.0));
                 p.second = Some((arc, color));
                 p.glow = glow;
                 pieces.push(p);
-                let label = (!r.label.is_empty()).then(|| mask(&r.label, caption_font, light));
-                let beside = match (r.beside || self.ring_percent, label) {
-                    (true, Some(label)) => Some(stack_masks(&value, &label, px(2.0))),
-                    (true, None) => Some(value),
-                    (false, label) => label,
-                };
-                pieces.extend(beside.map(|m| Piece::new(Some(i), m, color, alpha, 0)));
+                if !off {
+                    pieces.push(Piece::new(Some(i), value, color, alpha, 0));
+                }
                 continue;
             }
             if let Some(said) = addon_host::device_said(&d.key) {
@@ -3797,7 +3829,7 @@ impl App {
                     }
                 }
                 let icon = self.numbered(d, icon, caption_font, light);
-                let volume_text = said.fill.filter(|_| (!self.percent_off || self.show_bar) && !self.ring);
+                let volume_text = said.fill.filter(|_| (!self.value_off(d) || self.show_bar) && !self.ring);
                 let mut p = if self.ring {
                     let volume = said.fill.map_or(1.0, |v| v as f32 / 100.0);
                     let fill = ring_step(&mut self.rings, &format!("{}/volume", d.key), volume, Instant::now());
@@ -3813,7 +3845,7 @@ impl App {
                 // The value beside it when the widget shows percentages.
                 if !self.ring && let Some(v) = volume_text {
                     let color = if t > 0.5 { color } else { fg };
-                    let m = (!self.percent_off).then(|| (self.level_mask(&format!("{}/volume", d.key), &format!("{v}%"), v, text, light), color));
+                    let m = (!self.value_off(d)).then(|| (self.level_mask(&format!("{}/volume", d.key), &format!("{v}%"), v, text, light), color));
                     pieces.push(match m {
                         Some((m, color)) if !self.show_bar => Piece::new(Some(i), m, color, alpha, 0),
                         m => Piece::block(Some(i), &level_bar(m, v, fg, color, s, vertical), alpha, 0),
@@ -3824,7 +3856,7 @@ impl App {
             let is_sys = d.is_system();
             let show_bar = self.show_bar;
             // A level that is unknown is said with its "?", never by an empty bar or ring alone.
-            let show_pct = if self.ring { self.ring_percent } else { !self.percent_off || (is_sys && d.percent < 0 && !show_bar) } || (d.percent < 0 && (self.ring || show_bar))
+            let show_pct = !self.value_off(d) || (is_sys && d.percent < 0 && !self.ring && !show_bar) || (d.percent < 0 && (self.ring || show_bar))
                 // "One percentage" is a layout about the number: shown in ring style too.
                 || lowest.is_some();
             let has_right = show_pct || show_bar;
@@ -3886,7 +3918,7 @@ impl App {
                 let mut icon_piece = match custom_piece(Some(i), kept.icon.as_deref(), px(24.0), icon_tint(low), alpha, icon_gap) {
                     Some(p) => p,
                     None => {
-                        let mut icon = self.icon_of(d, icons, caption_font, vertical, light);
+                        let mut icon = self.icon_of(d, icons, caption_font, light);
                         if let Some(c) = captions.get(&i) {
                             icon = captioned(&icon, &mask(c, caption_font, light));
                         }
@@ -3985,9 +4017,9 @@ impl App {
     fn render(&mut self, v: &mut View, items: Vec<Item>, t: Target, strip: HWND) {
         let drag_here = self.drag.is_some() && strip == self.drag_on;
         let key = strip.0 as isize;
-        let (own_ring, own_ring_percent, own_show_bar) = (self.ring, self.ring_percent, self.show_bar);
+        let (own_ring, own_ring_percent, own_ring_values, own_show_bar) = (self.ring, self.ring_percent, self.ring_values, self.show_bar);
         let known = self.level_frame && self.full_w.contains_key(&key) && self.levels_changing();
-        if !(own_ring && !own_ring_percent && !own_show_bar) && !t.vertical && self.squeezed.borrow().contains_key(&key) {
+        if !(own_ring && !own_ring_percent && !own_ring_values && !own_show_bar) && !t.vertical && self.squeezed.borrow().contains_key(&key) {
             // How wide it would be as chosen (it goes back to that as soon as that fits).
             if !known {
                 let pieces = self.pieces(&items, t.s, false);
@@ -3996,6 +4028,7 @@ impl App {
             }
             self.ring = true;
             self.ring_percent = false;
+            self.ring_values = false;
             self.show_bar = false;
         }
         let pieces = self.pieces(&items, t.s, t.vertical);
@@ -4007,6 +4040,7 @@ impl App {
         }
         self.ring = own_ring;
         self.ring_percent = own_ring_percent;
+        self.ring_values = own_ring_values;
         self.show_bar = own_show_bar;
         v.scale = t.s;
         v.vertical = t.vertical;
@@ -4023,7 +4057,7 @@ impl App {
         }
         let items = std::mem::take(&mut view.items);
         let t = self.bar_target(bar);
-        let rings = Look { ring: true, ring_percent: false, show_bar: false, ..look };
+        let rings = Look { ring: true, ring_percent: false, ring_values: false, show_bar: false, ..look };
         let width = self.with_look(&rings, |a| {
             let pieces = a.pieces(&items, t.s, false);
             a.render_row(None, &pieces, &items, t.extent, t.s, t.shift_y, false, a.row_padding(strip))
@@ -4064,7 +4098,7 @@ impl App {
         let shown = unsafe { IsWindowVisible(strip).as_bool() };
         let fits = self.fits_at(bar, br, left, top, w, right, lay, shown)?;
         let lk = self.look_for_bar(bar);
-        let (now, room) = squeeze_step(!(lk.ring && !lk.ring_percent && !lk.show_bar), squeezed, fits, || {
+        let (now, room) = squeeze_step(!(lk.ring && !lk.ring_percent && !lk.ring_values && !lk.show_bar), squeezed, fits, || {
             if !squeezed {
                 if self.is_sensor(strip) {
                     return Some(true);
@@ -4112,14 +4146,13 @@ impl App {
         // Lay out: each item at its full width, taking only its share of it (the ones after it
         // follow at once), so a device appearing makes room before it pops in.
         let n = items.len();
-        let compact = self.compact && !self.ring && !self.show_bar && !self.percent_off && pieces.iter().all(|p| p.whole || p.m.h * 2 + px(1.0) <= h);
+        let compact = self.compact && !self.ring && !self.show_bar && items.iter().any(|it| it.dev.as_ref().is_none_or(|d| !self.value_off(d))) && pieces.iter().all(|p| p.whole || p.m.h * 2 + px(1.0) <= h);
         let mut xs = vec![0i32; pieces.len()];
         let mut ys = vec![None; pieces.len()];
         let mut ranges: Vec<(i32, i32)> = vec![(0, 0); n];
         // Compact: icons and levels differ in height; every device gets the same two lines.
         let all = self.compact_heights(s);
-        let captioned = |h: i32| h > all.0 && h <= all.0 + sticks_out(all.0);
-        let (mut icon_h, mut row_h) = compact_lines(&pieces.iter().map(|p| (p.dev, if p.whole { 0 } else if captioned(p.m.h) { all.0 } else { p.m.h })).collect::<Vec<_>>());
+        let (mut icon_h, mut row_h) = compact_lines(&pieces.iter().map(|p| (p.dev, if p.whole { 0 } else { p.m.h })).collect::<Vec<_>>());
         if compact {
             (icon_h, row_h) = (icon_h.max(all.0), row_h.max(all.1));
         }
@@ -4147,8 +4180,7 @@ impl App {
                 let y = ((h - icon_h - gap - row_h) / 2).max(0);
                 cx = icon.m.w.max(row_w);
                 xs[first] = start + (cx - icon.m.w) / 2;
-                let over = icon_h - icon.m.h;
-                ys[first] = Some((y + if over < 0 { over } else { over / 2 }).max(0));
+                ys[first] = Some(y + (icon_h - icon.m.h) / 2);
                 for j in first + 1..k {
                     xs[j] += (cx - row_w) / 2 - row_start;
                     ys[j] = Some(y + icon_h + gap + (row_h - pieces[j].m.h) / 2);
@@ -4482,6 +4514,8 @@ impl App {
             percent_off: self.percent_off,
             ring_percent: self.ring_percent,
             show_bar: self.show_bar,
+            values_off: self.values_off,
+            ring_values: self.ring_values,
             hidden: self.hidden.clone(),
         }
     }
@@ -4581,6 +4615,8 @@ impl App {
         self.percent_off = look.percent_off;
         self.ring_percent = look.ring_percent;
         self.show_bar = look.show_bar;
+        self.values_off = look.values_off;
+        self.ring_values = look.ring_values;
     }
 
     /// Draws with the look of one widget, the main one's put back afterwards.
@@ -9709,6 +9745,14 @@ impl App {
         self.percent_off = batteryhub::util::reg_get_dword(SETTINGS_KEY, "HidePercent").unwrap_or(0) != 0;
         self.ring_percent = batteryhub::util::reg_get_dword(SETTINGS_KEY, "RingPercent").unwrap_or(0) != 0;
         self.show_bar = batteryhub::util::reg_get_dword(SETTINGS_KEY, "ShowBar").unwrap_or(0) != 0;
+        self.values_off = look_switch(SETTINGS_KEY, "HideValues").unwrap_or(false);
+        self.ring_values = look_switch(SETTINGS_KEY, "RingValues").unwrap_or(false);
+        // Saved at once: from here on each switch goes its own way.
+        for (name, on) in [("HideValues", self.values_off), ("RingValues", self.ring_values)] {
+            if batteryhub::util::reg_get_dword(SETTINGS_KEY, name).is_none() {
+                save_dword(name, on as u32);
+            }
+        }
         self.text_size = batteryhub::util::reg_get_dword(SETTINGS_KEY, "TextSize").filter(|&v| (10..=20).contains(&v)).unwrap_or(TEXT_SIZE_DEFAULT);
         self.text_bold = batteryhub::util::reg_get_dword(SETTINGS_KEY, "TextBold").unwrap_or(0) != 0;
         self.hide_sign = batteryhub::util::reg_get_dword(SETTINGS_KEY, "HideSign").unwrap_or(0) != 0;
@@ -11032,7 +11076,7 @@ fn menu_continuation(id: usize, devices: &[DeviceStatus]) -> MenuContinuation {
         ID_AUTO_UPDATE if auto_update() => Update,
         ID_SILENT_UPDATE if silent_install() => Update,
         ID_BACKGROUND | ID_COMPACT | ID_SHOW_EMPTY | ID_LOCK_ORDER | ID_CHARGE_ANIM
-        | ID_RING | ID_CONNECTION_ICONS | ID_LEVEL_COLORS | ID_GREY_CARD | ID_SHOW_BAR | ID_SHOW_PERCENT
+        | ID_RING | ID_CONNECTION_ICONS | ID_LEVEL_COLORS | ID_GREY_CARD | ID_SHOW_BAR | ID_SHOW_PERCENT | ID_SHOW_VALUES
         | ID_CAPTIONS | ID_TEXT_BOLD | ID_HIDE_SIGN | ID_AUTOSTART | ID_ON_CHANGE | ID_PAUSE_IN_GAMES | ID_TRY_UNKNOWN | ID_MOUSE_DPI
         | ID_SOUND_TOGGLE | ID_NOTIFY_FULL | ID_SOUND_TEST | ID_BEDTIME | ID_BEDTIME_TEST | ID_BEDTIME_NOT_GAMES | ID_BEDTIME_NOT_VIDEOS | ID_UNLINK_ALL | ID_SOUND_RESET => Update,
         id if (ID_TEXT_SIZE_FIRST..ID_TEXT_SIZE_FIRST + TEXT_SIZES.len()).contains(&id)
@@ -11435,6 +11479,8 @@ unsafe fn show_menu_once(
                 icons.set(widget, ID_SHOW_BAR as u32, false, ui::glyph::STATISTICS);
                 let _ = AppendMenuW(widget, MF_STRING | check(show_percent), ID_SHOW_PERCENT, &windows::core::HSTRING::from(tr("Show battery percentage")));
                 icons.set(widget, ID_SHOW_PERCENT as u32, false, ui::glyph::VIEW);
+                let _ = AppendMenuW(widget, MF_STRING | check(look.values()), ID_SHOW_VALUES, &windows::core::HSTRING::from(tr("Show temperatures and percentages (add-ons only)")));
+                icons.set(widget, ID_SHOW_VALUES as u32, false, ui::glyph::VIEW);
                 if let Ok(sub) = CreatePopupMenu() {
                     ui::MenuIcons::check_or_icon(sub);
                     let mut checked = None;
@@ -11800,6 +11846,12 @@ unsafe fn show_menu_once(
                 ID_SHOW_BAR => {
                     with_app(|a| {
                         a.set_look(target, None, |l| l.show_bar = !l.show_bar);
+                        a.pop_changed(target);
+                    });
+                }
+                ID_SHOW_VALUES => {
+                    with_app(|a| {
+                        a.set_look(target, None, |l| if l.ring { l.ring_values = !l.ring_values } else { l.values_off = !l.values_off });
                         a.pop_changed(target);
                     });
                 }
@@ -15039,7 +15091,7 @@ mod tests {
         let cpu = |percent| DeviceStatus { kind: DeviceKind::Reading, ..speaker(percent) };
         // The number over the bar; the bar alone; no bar.
         for (show_bar, percent_off, layers) in [(true, false, true), (true, true, true), (false, false, false)] {
-            let mut app = App { show_bar, percent_off, ..Default::default() };
+            let mut app = App { show_bar, percent_off, values_off: percent_off, ..Default::default() };
             let (reading, battery) = (pieces_of(&mut app, cpu(50)), pieces_of(&mut app, speaker(50)));
             assert_eq!(reading.len(), 2, "bar {show_bar}, no number {percent_off}");
             assert_eq!(reading[1].rgba.is_some(), layers);
@@ -15053,17 +15105,29 @@ mod tests {
     #[test]
     fn icon_only_is_the_icon_alone_whatever_an_add_on_reads() {
         let said = |key: &'static str, text: &str| {
-            drawn::say("icon-only", key, drawn::Reading { text: text.into(), fill: Some(40), caption: "TEMP".into(), ..Default::default() });
+            drawn::say("icon-only", key, drawn::Reading { text: text.into(), fill: Some(40), label: "CPU".into(), ..Default::default() });
             DeviceStatus { key: format!("sys:{key}"), kind: DeviceKind::Reading, ..speaker(-1) }
         };
         let (heat, speed) = (said("io-heat", "40 °C"), said("io-speed", "↑ 1K\n↓ 2K"));
-        let mut app = App { percent_off: true, ..Default::default() };
+        let mut app = App { values_off: true, ..Default::default() };
+        assert_eq!(pieces_of(&mut app, speaker(50)).len(), 2); // a device has a switch of its own
         for d in [&heat, &speed, &DeviceStatus { key: "sys:io-load".into(), kind: DeviceKind::Reading, ..speaker(50) }] {
             assert_eq!(pieces_of(&mut app, d.clone()).len(), 1, "{}", d.key);
         }
-        // Over the level the icon and its caption are made to fit two lines of the taskbar.
-        let mut app = App { compact: true, ..Default::default() };
-        assert!(pieces_of(&mut app, heat)[0].m.h * 2 < 48);
+        // A new value moves the ring there, over some frames.
+        let mut app = App { ring: true, ..Default::default() };
+        let arc = |app: &mut App, d: &DeviceStatus| pieces_of(app, d.clone())[0].second.as_ref().unwrap().0.a.clone();
+        let before = arc(&mut app, &heat);
+        drawn::say("icon-only", "io-heat", drawn::Reading { text: "90 °C".into(), fill: Some(90), label: "CPU".into(), hot: true, ..Default::default() });
+        arc(&mut app, &heat);
+        assert!(app.rings["sys:io-heat"].going(Instant::now()) && app.rings["sys:io-heat/hot"].going(Instant::now()));
+        std::thread::sleep(Duration::from_millis(LEVEL_MS as u64 + 100));
+        assert_ne!(arc(&mut app, &heat), before);
+        // In a ring only the ring, until its switch is on.
+        for (ring_values, pieces) in [(false, 1), (true, 2)] {
+            let mut app = App { ring: true, ring_values, ring_percent: !ring_values, ..Default::default() };
+            assert_eq!(pieces_of(&mut app, heat.clone()).len(), pieces);
+        }
     }
 
     #[test]
@@ -15861,7 +15925,7 @@ mod tests {
     #[test]
     fn a_look_keeps_its_switches_in_order() {
         let look = Look { compact: true, level_colors: true, show_bar: true, ..Default::default() };
-        assert_eq!(look.switches(), [false, true, false, false, false, true, false, false, true]);
+        assert_eq!(look.switches(), [false, true, false, false, false, true, false, false, true, false, false]);
         assert_eq!(Look::from_switches(look.switches(), HashSet::new()), look);
     }
 

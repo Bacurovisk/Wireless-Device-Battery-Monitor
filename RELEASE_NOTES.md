@@ -52,9 +52,11 @@ Fixes for what you reported after 3.0, new devices and what you asked for. Thank
 - **MCHOSE A7 Pro:** DPI levels on the card and in *Mouse*, from the measurements of [lilinng-163](https://github.com/lilinng-163) (#1267).
 - **Disk** in the *Components* add-on: how busy a disk is, off until you switch it on. It shows the disk Windows is on, and any other you pick under *Disks to show*, each as a widget of its own called e.g. *Disk (Lexar SSD NM620 1TB)* (#1307).
 - **Disk temperature** in the *Components* add-on, for the same disks, off until you switch it on. Windows is asked for it, so it needs no driver and no administrator rights; a sleeping disk is left asleep.
-- **TEMP under the icon:** the temperatures of the processor, the graphics card and the disks say what they are (*TEMP 1*, *TEMP 2* with several disks) instead of having a number in the icon.
+- **Temperatures say whose they are:** a thermometer with *CPU*, *GPU* or a small disk with its number in the corner, the same in every style, instead of an icon with a number in it.
 - **My taskbar** lists each disk, and any other widget an add-on has several of, in a row of its own, to switch and move by itself.
+- **Rings of the add-ons' widgets** (temperatures, ping) go round to a new value and over to red smoothly, like those of the batteries.
 - **Icon only** is now the icon alone for the add-ons' readings too.
+- **Show temperatures and percentages (add-ons only):** a switch of its own beside *Show battery percentage*. In rings and *Icon only* both start switched off.
 - **Ping**, a new official add-on by [KimberlyWay](https://github.com/KimberlyWay): the ping of up to eight servers on the taskbar, with a card that has a bar for every answer. It pings only the servers on your list; at first these are Cloudflare's, Google's and Quad9's. As a ring it fills up to 100 ms (or what you choose) and turns red above that; *Red when slow* switches the red off.
 - **A finished add-on for a device to start from:** [addons/examples/logitech-g-pro-2-lightspeed](addons/examples/logitech-g-pro-2-lightspeed) is a driver for that mouse: battery, DPI levels and polling rate.
 - **Bars for every widget:** the disk, the other readings and the microphone can be shown with a bar like a battery, and in the style with the icon above the number all numbers stand on one line.

@@ -45,7 +45,7 @@ fn reading(logs: &[Vec<i32>], each: bool, slow: i32, red: bool) -> String {
     // The ring is full at a slow ping, and red (when the user wants that) from there on or without an answer.
     let over = worst.is_some_and(|ms| ms == LOST || ms > slow);
     let fill = worst.map_or(0, |ms| if over { 100 } else { ms * 100 / slow });
-    format!(r#"{{"readings":[{{"widget":"ping","text":"{text}","fill":{fill},"hot":{hot},"beside":false,"room":["{room}"]}}]}}"#, hot = over && red)
+    format!(r#"{{"readings":[{{"widget":"ping","text":"{text}","fill":{fill},"hot":{hot},"room":["{room}"]}}]}}"#, hot = over && red)
 }
 
 /// # Safety
@@ -143,15 +143,15 @@ mod tests {
     #[test]
     fn a_reading_is_said_in_batteryhubs_protocol() {
         let logs = [vec![20, 21], vec![34], vec![120, LOST]];
-        assert_eq!(reading(&logs[..2], false, 80, true), r#"{"readings":[{"widget":"ping","text":"34 ms","fill":42,"hot":false,"beside":false,"room":["88 ms"]}]}"#);
-        assert_eq!(reading(&logs, true, 40, true), r#"{"readings":[{"widget":"ping","text":"21 · 34 · 120","fill":100,"hot":true,"beside":false,"room":["888 · 888 · 888"]}]}"#);
-        assert_eq!(reading(&[vec![LOST]], false, 80, true), r#"{"readings":[{"widget":"ping","text":"—","fill":100,"hot":true,"beside":false,"room":["88 ms"]}]}"#);
+        assert_eq!(reading(&logs[..2], false, 80, true), r#"{"readings":[{"widget":"ping","text":"34 ms","fill":42,"hot":false,"room":["88 ms"]}]}"#);
+        assert_eq!(reading(&logs, true, 40, true), r#"{"readings":[{"widget":"ping","text":"21 · 34 · 120","fill":100,"hot":true,"room":["888 · 888 · 888"]}]}"#);
+        assert_eq!(reading(&[vec![LOST]], false, 80, true), r#"{"readings":[{"widget":"ping","text":"—","fill":100,"hot":true,"room":["88 ms"]}]}"#);
         // Up to 100 ms the ring fills up, then it is full and red.
         for (ms, said) in [(50, r#""fill":50,"hot":false"#), (100, r#""fill":100,"hot":false"#), (101, r#""fill":100,"hot":true"#)] {
             assert!(reading(&[vec![ms]], false, SLOW as i32, true).contains(said), "{ms}");
         }
         assert!([101, LOST].into_iter().all(|ms| reading(&[vec![ms]], false, 100, false).contains(r#""fill":100,"hot":false"#)));
-        assert_eq!(reading(&[], false, 80, true), r#"{"readings":[{"widget":"ping","text":"—","fill":0,"hot":false,"beside":false,"room":[""]}]}"#);
+        assert_eq!(reading(&[], false, 80, true), r#"{"readings":[{"widget":"ping","text":"—","fill":0,"hot":false,"room":[""]}]}"#);
     }
 
     /// Every text of the add-on is in every language, with its placeholders.

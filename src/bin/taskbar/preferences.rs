@@ -99,6 +99,7 @@ fn toggle(id: usize) -> bool {
                 | D::ToggleCardTime
                 | D::ToggleBatteryOnly
                 | D::ToggleRiseCharging
+                | D::DontRead
                 | D::ToggleGlow
                 | D::ToggleSameNamePrompt
                 | D::ToggleDpi
@@ -116,6 +117,7 @@ fn toggle(id: usize) -> bool {
             | ID_RING
             | ID_SHOW_BAR
             | ID_SHOW_PERCENT
+            | ID_SHOW_VALUES
             | ID_TEXT_BOLD
             | ID_CHARGE_ANIM
             | ID_LEVEL_COLORS
@@ -224,7 +226,7 @@ fn section_of(row: &Item) -> usize {
             | D::ResetCardBackground | D::CardBgDim(_) | D::ToggleDpi,
         ) => 2,
         Some(D::Threshold(_) | D::ToggleRedIcon | D::BatteryAlerts) => 3,
-        Some(D::ToggleBatteryOnly | D::ToggleRiseCharging | D::ResetHistory | D::SaveProfile(_)) => 4,
+        Some(D::ToggleBatteryOnly | D::ToggleRiseCharging | D::ResetHistory | D::SaveProfile(_) | D::DontRead) => 4,
         _ => 0,
     }
 }
@@ -262,9 +264,9 @@ fn apply_style(look: &mut Look, index: usize) {
     look.show_bar = index == 2;
     look.compact = index == 3;
     if index == 1 {
-        look.ring_percent = false;
+        (look.ring_percent, look.ring_values) = (false, false);
     } else {
-        look.percent_off = index == 4;
+        (look.percent_off, look.values_off) = (index == 4, index == 4);
     }
 }
 
@@ -342,7 +344,7 @@ pub(super) fn model(menu: HMENU, icons: &ui::MenuIcons, entries: &MenuEntries, d
     }
     widget.extend(extra);
     let vertical = with_app(|a| a.strip_vertical(entries.target)).unwrap_or(false);
-    let charge = take(&mut widget, &[ID_SHOW_PERCENT, ID_TEXT_SIZE_FIRST, ID_TEXT_BOLD, ID_SHOW_BAR, ID_RING, ID_LEVEL_COLORS]);
+    let charge = take(&mut widget, &[ID_SHOW_PERCENT, ID_SHOW_VALUES, ID_TEXT_SIZE_FIRST, ID_TEXT_BOLD, ID_SHOW_BAR, ID_RING, ID_LEVEL_COLORS]);
     let icons = take(&mut widget, &[ID_CHARGE_ANIM, ID_CONNECTION_ICONS, ID_COMPACT, ID_CAPTIONS]);
     let mut position = take(&mut widget, &[ID_SIDE_RIGHT, ID_POSITION_FIRST, ID_HEIGHT_FIRST, ID_MONITOR_ALL, ID_MIRRORING, ID_LOCK_ORDER]);
     let mut loose = take(&mut widget, &[ID_FLOAT_MONITORS, ID_FLOAT_FULLSCREEN]);
@@ -474,7 +476,7 @@ mod tests {
 
     #[test]
     fn dashboard_inherits_device_and_profile_actions_and_tray_keeps_shortcuts() {
-        let list = [DeviceStatus { connected: true, key: "test:panel".into(), name: "Test device".into(), kind: DeviceKind::Mouse, ..Default::default() }];
+        let list = [DeviceStatus { connected: true, key: "test:panel".into(), name: "Test device".into(), kind: DeviceKind::Mouse, hw: Some((1, 2)), ..Default::default() }];
         let key = r"Software\BatteryHubTests\PanelMenus";
         let mut icons = ui::MenuIcons::owner_drawn();
         unsafe {
@@ -512,6 +514,8 @@ mod tests {
             let rows: Vec<_> = devices[0].children.iter().flat_map(|g| &g.children).collect();
             assert!(devices[0].children.len() > 2 && devices[0].children.iter().all(|g| g.kind == Kind::Group));
             assert!(rows.iter().any(|r| r.kind == Kind::Toggle));
+            let last = rows.last().unwrap();
+            assert!(last.kind == Kind::Toggle && matches!(settings::decode_menu_id(last.command), Some((0, D::DontRead))));
             assert!(!rows.iter().any(|r| quick(r.command)));
             let current = &view.children[0].children[1].children;
             let ring = current.iter().find(|r| r.command == ID_RING).unwrap();

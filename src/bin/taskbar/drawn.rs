@@ -168,6 +168,7 @@ fn a_widget_comes_out_once_after_it_was_switched_on() {
 #[cfg(test)]
 pub(super) fn say(id: &'static str, key: Slot, r: Reading) {
     lock(&WIDGETS).push(Widget { key, id, name: "Heat".into(), draw: false, glyph: 'x', setting: None, card: None, device: None, copy: false });
+    lock(&OWN).retain(|o| o.id != id || o.readings.iter().all(|r| r.0 != key));
     lock(&OWN).push(Own { id, widgets: Vec::new(), readings: vec![(key, String::new(), r)], menu: Vec::new() });
 }
 
@@ -280,18 +281,15 @@ pub(super) struct Row {
 
 /// What an add-on reads, for BatteryHub to show in the widgets' own style: a level (`percent`), or
 /// a `text` (two lines: a block; a line may start with an arrow). `fill`: how far its ring is
-/// round, `label`: what stands beside the ring, with the text when `beside`. `caption`: what stands
-/// under the icon where there is no ring. `room`: the widest texts there can be. `hot`: red.
+/// round, `label`: what is cut into the corner of the icon. `room`: the widest texts there can be. `hot`: red.
 #[derive(Clone, Default, PartialEq)]
 pub(super) struct Reading {
     pub percent: Option<i32>,
     pub text: String,
     pub room: Vec<String>,
     pub label: String,
-    pub caption: String,
     pub fill: Option<i32>,
     pub hot: bool,
-    pub beside: bool,
 }
 
 /// What each add-on said: the widgets it shows now, with their names, its readings, and its menu.
@@ -408,7 +406,7 @@ fn reading_in(o: &JsonObject, text: &dyn Fn(&JsonObject, &str) -> String) -> Rea
     let number = |k: &str| o.GetNamedNumber(&HSTRING::from(k)).ok().map(|v| v.round().clamp(0.0, 100.0) as i32);
     let flag = |k: &str, unsaid: bool| o.GetNamedBoolean(&HSTRING::from(k)).unwrap_or(unsaid);
     let room = o.GetNamedArray(&HSTRING::from("room")).ok().map(|a| (0..a.Size().unwrap_or(0).min(8)).filter_map(|i| a.GetStringAt(i).ok()).map(|t| t.to_string().chars().take(40).collect()).collect());
-    Reading { percent: number("percent"), text: text(o, "text"), room: room.unwrap_or_default(), label: text(o, "label"), caption: text(o, "caption").chars().take(8).collect(), fill: number("fill"), hot: flag("hot", false), beside: flag("beside", true) }
+    Reading { percent: number("percent"), text: text(o, "text"), room: room.unwrap_or_default(), label: text(o, "label"), fill: number("fill"), hot: flag("hot", false) }
 }
 
 /// What the add-on says of the reading BatteryHub calls `key`.
