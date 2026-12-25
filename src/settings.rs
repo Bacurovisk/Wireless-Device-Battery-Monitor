@@ -1617,9 +1617,11 @@ pub fn append_device_profiles(menu: HMENU, settings_key: &str, icons: &mut MenuI
 }
 
 /// Appends one submenu per device ("Name (32%, on battery)") with device actions and the settings that can be inherited.
+/// `widgets`: the menu for the add-ons' readings; the same one has them under a heading of their own.
 /// `renamed` holds the keys that have a name of the user's. Returns the values shown in each save preview.
 pub fn append_device_menus(
     menu: HMENU,
+    widgets: HMENU,
     devices: &[DeviceStatus],
     off: &[DeviceStatus],
     settings_key: &str,
@@ -1637,12 +1639,13 @@ pub fn append_device_menus(
             // An add-on's reading has no battery to set anything of.
             let sys = d.is_system();
             // They come last: a section of their own.
-            if sys && (i == 0 || !devices[i - 1].is_system()) {
+            if sys && widgets == menu && (i == 0 || !devices[i - 1].is_system()) {
                 if i > 0 {
                     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
                 }
                 let _ = AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, &hs(&tr("Widgets")));
             }
+            let menu = if sys { widgets } else { menu };
             let state = if sys { d.level() } else { d.charge_text() };
             let mut reading = crate::ui::MenuReading::new(d, if sys { 0 } else { threshold(settings_key, &d.key) });
             let _ = AppendMenuW(sub, MF_STRING | MF_GRAYED, 0, &hs(&format!("{} - {state}", d.name)));
@@ -2310,7 +2313,7 @@ mod tests {
             unsafe {
                 let root = CreatePopupMenu().unwrap();
                 let previews = append_device_menus(
-                    root, std::slice::from_ref(&device), &[], &sk, &HashSet::new(), &HashSet::new(),
+                    root, root, std::slice::from_ref(&device), &[], &sk, &HashSet::new(), &HashSet::new(),
                     false, &mut icons,
                 );
                 let device_menu = GetSubMenu(root, 0);

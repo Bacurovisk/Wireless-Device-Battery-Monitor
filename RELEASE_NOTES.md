@@ -86,6 +86,7 @@ Read as their owners' captures or other open projects describe. Most were not tr
 
 ### Changed
 
+- **A shorter right-click menu:** *Devices*, *Widgets*, *Add-ons* and *Refresh* open to the side, so it no longer grows with every device, disk and add-on.
 - **The website** has a button in the settings, under Discord.
 - **Animations** are always on; their switch in *Appearance* is gone.
 

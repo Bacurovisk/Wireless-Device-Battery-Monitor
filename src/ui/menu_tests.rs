@@ -51,7 +51,7 @@ fn device(name: &str, kind: DeviceKind, percent: i32) -> DeviceStatus {
 
 fn devices(menu: HMENU, icons: &mut MenuIcons, data: &[DeviceStatus]) {
     crate::settings::append_device_menus(
-        menu, data, &[], r"Software\BatteryHubTest\MenuFixtures", &Default::default(), &Default::default(),
+        menu, menu, data, &[], r"Software\BatteryHubTest\MenuFixtures", &Default::default(), &Default::default(),
         false, icons,
     );
 }
@@ -274,6 +274,23 @@ fn paint_menu_previews() {
             unsafe { DestroyMenu(menu) }.unwrap();
             drop(style);
         }
+    }
+}
+
+#[test]
+fn readings_go_to_a_menu_of_their_own_when_they_have_one() {
+    let menu = || unsafe { CreatePopupMenu() }.unwrap();
+    let (all, batteries, widgets) = (menu(), menu(), menu());
+    let load = DeviceStatus { key: "sys:cpu".into(), ..device("CPU", DeviceKind::Reading, 12) };
+    let data = [device("First", DeviceKind::Mouse, 40), load.clone(), DeviceStatus { key: "sys:gpu".into(), ..load }];
+    let rows = |m| unsafe { GetMenuItemCount(Some(m)) };
+    let mut icons = MenuIcons::owner_drawn();
+    devices(all, &mut icons, &data);
+    assert_eq!(rows(all), 5); // with a separator and a heading
+    crate::settings::append_device_menus(batteries, widgets, &data, &[], r"Software\BatteryHubTest\MenuFixtures", &Default::default(), &Default::default(), false, &mut icons);
+    assert_eq!((rows(batteries), rows(widgets)), (1, 2));
+    for m in [all, batteries, widgets] {
+        unsafe { DestroyMenu(m) }.unwrap();
     }
 }
 

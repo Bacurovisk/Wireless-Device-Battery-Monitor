@@ -11176,13 +11176,38 @@ unsafe fn show_menu_once(
             let _ = AppendMenuW(menu, MF_STRING, ID_DASHBOARD, &windows::core::HSTRING::from(tr("Dashboard...")));
             icons.set(menu, ID_DASHBOARD as u32, false, ui::glyph::DASHBOARD);
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
-            // One submenu per device: dashboard, history, statistics, rename and its warnings.
-            let default_previews = settings::append_device_menus(menu, devices, off, SETTINGS_KEY, &renamed, &hidden, vertical, icons);
-            if !devices.is_empty() {
+            // The menu stays short however much there is: each kind of thing opens to the side. The
+            // settings' pages read them all from one level.
+            let short = panel.is_none();
+            let section = |on: bool| if short && on { CreatePopupMenu().unwrap_or(menu) } else { menu };
+            let attach = |sub: HMENU, name: &str, glyph: char, icons: &mut ui::MenuIcons| {
+                if sub == menu {
+                    return;
+                }
+                if GetMenuItemCount(Some(sub)) < 1 {
+                    let _ = DestroyMenu(sub);
+                    return;
+                }
+                let n = GetMenuItemCount(Some(menu));
+                let _ = AppendMenuW(menu, MF_STRING | MF_POPUP, sub.0 as usize, &windows::core::HSTRING::from(tr(name)));
+                icons.set(menu, n as u32, true, glyph);
+            };
+            // One submenu per device: dashboard, history, statistics, rename and its warnings. A single device needs no
+            // section.
+            let (device_menu, widget_menu) = (section(devices.iter().filter(|d| !d.is_system()).count() > 1), section(true));
+            let default_previews = settings::append_device_menus(device_menu, widget_menu, devices, off, SETTINGS_KEY, &renamed, &hidden, vertical, icons);
+            if short {
+                panel_settings::quick_actions(device_menu, icons);
+                panel_settings::quick_actions(widget_menu, icons);
+            }
+            attach(device_menu, "Devices", ui::glyph::USB, icons);
+            attach(widget_menu, "Widgets", ui::glyph::VIEW, icons);
+            if !short && !devices.is_empty() {
                 let _ = AppendMenuW(menu, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
             }
             // A section for every add-on that has something to do from here.
             let mut sections = false;
+            let addon_menu = section(true);
             // BatteryHub makes every add-on's submenu: what the add-on offers, then, always last,
             // "Add-on settings".
             for (index, (id, name)) in addon_menu_list().into_iter().enumerate() {
@@ -11208,24 +11233,27 @@ unsafe fn show_menu_once(
                     let _ = AppendMenuW(sub, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
                 }
                 let _ = AppendMenuW(sub, MF_STRING, ID_ADDON_SETTINGS + index, &windows::core::HSTRING::from(tr("Add-on settings")));
-                if !sections {
+                if !sections && addon_menu == menu {
                     sections = true;
                     let _ = AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, &windows::core::HSTRING::from(tr("Add-ons")));
                 }
-                let n = GetMenuItemCount(Some(menu));
-                let _ = AppendMenuW(menu, MF_STRING | MF_POPUP, sub.0 as usize, &windows::core::HSTRING::from(name));
+                let n = GetMenuItemCount(Some(addon_menu));
+                let _ = AppendMenuW(addon_menu, MF_STRING | MF_POPUP, sub.0 as usize, &windows::core::HSTRING::from(name));
                 let glyph = addons::about(&id).and_then(|a| a.0.chars().next()).unwrap_or(ui::glyph::SETTINGS);
-                icons.set(menu, n as u32, true, glyph);
+                icons.set(addon_menu, n as u32, true, glyph);
             }
+            attach(addon_menu, "Add-ons", '\u{EA86}', icons);
             if sections {
                 let _ = AppendMenuW(menu, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
             }
-            let _ = AppendMenuW(menu, MF_STRING, ID_REFRESH_DEVICES, &windows::core::HSTRING::from(tr("Refresh devices")));
-            icons.set(menu, ID_REFRESH_DEVICES as u32, false, ui::glyph::SYNC);
-            let _ = AppendMenuW(menu, MF_STRING, ID_REFRESH_LEVELS, &windows::core::HSTRING::from(tr("Refresh battery levels")));
-            icons.set(menu, ID_REFRESH_LEVELS as u32, false, ui::glyph::REFRESH);
-            let _ = AppendMenuW(menu, MF_STRING, ID_REFRESH_WIDGETS, &windows::core::HSTRING::from(tr("Refresh widgets")));
-            icons.set(menu, ID_REFRESH_WIDGETS as u32, false, ui::glyph::REFRESH);
+            let refresh_menu = section(true);
+            let _ = AppendMenuW(refresh_menu, MF_STRING, ID_REFRESH_DEVICES, &windows::core::HSTRING::from(tr("Refresh devices")));
+            icons.set(refresh_menu, ID_REFRESH_DEVICES as u32, false, ui::glyph::SYNC);
+            let _ = AppendMenuW(refresh_menu, MF_STRING, ID_REFRESH_LEVELS, &windows::core::HSTRING::from(tr("Refresh battery levels")));
+            icons.set(refresh_menu, ID_REFRESH_LEVELS as u32, false, ui::glyph::REFRESH);
+            let _ = AppendMenuW(refresh_menu, MF_STRING, ID_REFRESH_WIDGETS, &windows::core::HSTRING::from(tr("Refresh widgets")));
+            icons.set(refresh_menu, ID_REFRESH_WIDGETS as u32, false, ui::glyph::REFRESH);
+            attach(refresh_menu, "Refresh", ui::glyph::REFRESH, icons);
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
             let check = |on: bool| if on { MF_CHECKED } else { MF_UNCHECKED };
             // Look of the widget: plate behind it, position, and which monitors show it.
@@ -11658,7 +11686,6 @@ unsafe fn show_menu_once(
                 icons.set(menu, n as u32, true, ui::glyph::SETTINGS);
             }
             if panel.is_none() {
-                panel_settings::quick_actions(menu, icons);
                 let _ = AppendMenuW(menu, MF_STRING, ID_PREFERENCES, &windows::core::HSTRING::from(tr("Settings")));
                 icons.set(menu, ID_PREFERENCES as u32, false, ui::glyph::SETTINGS);
             }

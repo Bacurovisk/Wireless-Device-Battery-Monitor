@@ -482,7 +482,7 @@ mod tests {
         unsafe {
             let menu = CreatePopupMenu().unwrap();
             let default_previews =
-                settings::append_device_menus(menu, &list, &[], key, &HashSet::new(), &HashSet::new(), false, &mut icons);
+                settings::append_device_menus(menu, menu, &list, &[], key, &HashSet::new(), &HashSet::new(), false, &mut icons);
             let widget = CreatePopupMenu().unwrap();
             let system = CreatePopupMenu().unwrap();
             for id in [ID_RING, ID_SHOW_BAR, ID_SHOW_PERCENT, ID_LOCK_ORDER, ID_COMPACT] {
