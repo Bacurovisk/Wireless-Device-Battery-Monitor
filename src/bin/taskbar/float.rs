@@ -82,7 +82,8 @@ fn full_screen_at(hwnd: HWND) -> bool {
     if let Some(v) = SEEN.with_borrow(|s| s.get(&h).filter(|s| s.1.elapsed().as_millis() < 100).map(|s| s.0)) {
         return v;
     }
-    let v = hide_in_fullscreen() && really_full_screen(h, fullscreen_there(hwnd));
+    // Not in the tests: the lock screen is a full screen too.
+    let v = !cfg!(test) && hide_in_fullscreen() && really_full_screen(h, fullscreen_there(hwnd));
     SEEN.with_borrow_mut(|s| s.insert(h, (v, Instant::now())));
     v
 }
