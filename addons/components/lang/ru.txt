@@ -23,6 +23,7 @@ CPU temperature = Температура ЦП
 RAM = ОЗУ
 GPU = ГП
 GPU temperature = Температура ГП
+Disk temperature = Температура диска
 Network = Сеть
 Never = Никогда
 Components = Компоненты

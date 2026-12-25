@@ -23,6 +23,7 @@ CPU temperature = CPU-Temperatur
 RAM = RAM
 GPU = GPU
 GPU temperature = GPU-Temperatur
+Disk temperature = Datenträgertemperatur
 Network = Netzwerk
 Never = Nie
 Components = Komponenten

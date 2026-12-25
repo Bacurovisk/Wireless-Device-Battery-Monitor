@@ -9,6 +9,7 @@ The slowest = The slowest
 Each server = Each server
 Ping every = Ping every
 Slow from = Slow from
+Red when slow = Red when slow
 ms = ms
 all answer = all answer
 no answer: {n} = no answer: {n}

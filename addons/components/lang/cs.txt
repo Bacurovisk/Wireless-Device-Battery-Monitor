@@ -23,6 +23,7 @@ CPU temperature = Teplota CPU
 RAM = RAM
 GPU = GPU
 GPU temperature = Teplota GPU
+Disk temperature = Teplota disku
 Network = Síť
 Never = Nikdy
 Components = Součásti

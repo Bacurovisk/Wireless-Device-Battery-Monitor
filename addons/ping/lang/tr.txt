@@ -9,6 +9,7 @@ The slowest = En yavaş olan
 Each server = Her sunucu
 Ping every = Ping aralığı
 Slow from = Yavaş sınırı
+Red when slow = Yavaşsa kırmızı
 ms = ms
 all answer = hepsi yanıt veriyor
 no answer: {n} = yanıt yok: {n}

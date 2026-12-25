@@ -9,6 +9,7 @@ The slowest = Chậm nhất
 Each server = Từng máy chủ
 Ping every = Ping mỗi
 Slow from = Chậm từ
+Red when slow = Màu đỏ khi chậm
 ms = ms
 all answer = tất cả phản hồi
 no answer: {n} = không phản hồi: {n}

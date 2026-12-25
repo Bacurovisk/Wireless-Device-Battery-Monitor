@@ -23,6 +23,7 @@ CPU temperature = Suhu CPU
 RAM = RAM
 GPU = GPU
 GPU temperature = Suhu GPU
+Disk temperature = Suhu disk
 Network = Jaringan
 Never = Tidak pernah
 Components = Komponen

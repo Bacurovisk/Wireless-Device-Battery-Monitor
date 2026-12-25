@@ -23,6 +23,7 @@ CPU temperature = CPU 溫度
 RAM = RAM
 GPU = GPU
 GPU temperature = GPU 溫度
+Disk temperature = 磁碟溫度
 Network = 網路
 Never = 永不
 Components = 元件

@@ -158,7 +158,7 @@ Get **`BatteryHub-Taskbar-Setup-v3.1.exe`** (or the ARM64 one, see below) from t
 <summary><b>Add-ons (2)</b></summary>
 
 - **Add-ons** (*Add-ons* in BatteryHub's window), each switched on, updated and removed on its own:
-  - **Components:** CPU, GPU, RAM, temperatures, network speed and how busy the disk is, each a widget of its own with a card of the last five minutes. GPU load is the busiest engine of any graphics card, as Windows counts it for Task Manager; network speed counts active hardware adapters, without counting a VPN's virtual adapter twice.
+  - **Components:** CPU, GPU, RAM, network speed, how busy each disk is, and the temperatures of the processor, the graphics card and the disks, each a widget of its own with a card of the last five minutes. GPU load is the busiest engine of any graphics card, as Windows counts it for Task Manager; network speed counts active hardware adapters, without counting a VPN's virtual adapter twice.
   - **Music:** what is playing, with the player's buttons, in four looks off the taskbar or on the whole screen, and the song's lyrics if you switch them on.
   - **Microphone:** a click mutes and unmutes it.
   - **Ping:** the ping of up to eight servers of yours, the slowest or each, with a card that has a bar for every answer. The list of servers is in its menu. Made by [KimberlyWay](https://github.com/KimberlyWay).

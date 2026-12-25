@@ -23,6 +23,7 @@ CPU temperature = CPU-hőmérséklet
 RAM = RAM
 GPU = GPU
 GPU temperature = GPU-hőmérséklet
+Disk temperature = Lemezhőmérséklet
 Network = Hálózat
 Never = Soha
 Components = Összetevők

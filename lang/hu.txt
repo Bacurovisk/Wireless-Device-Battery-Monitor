@@ -13,6 +13,7 @@
 30 days = 30 nap
 1 year = 1 év
 Don't read this device = Ne olvassa ezt az eszközt
+Stop reading {name}?\n\nIt disappears from BatteryHub, with everything else on the same receiver. To bring it back, open "{menu}" in the right-click menu, pick it there and press "{button}". = Ne olvassa tovább ezt: {name}?\n\nEltűnik a BatteryHubból, minden mással együtt, ami ugyanazon a vevőn van. A visszahozásához nyissa meg a jobb gombos menüben ezt: „{menu}”, válassza ki ott, és nyomja meg ezt: „{button}”.
 Read this device again = Olvassa újra ezt az eszközt
 BatteryHub no longer asks this device for its level. = A BatteryHub már nem kérdezi le ennek az eszköznek a szintjét.
 Change folder... = Mappa módosítása...

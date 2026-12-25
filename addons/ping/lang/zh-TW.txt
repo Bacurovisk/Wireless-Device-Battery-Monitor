@@ -9,6 +9,7 @@ The slowest = 最慢的
 Each server = 每個伺服器
 Ping every = Ping 間隔
 Slow from = 慢速門檻
+Red when slow = 變慢時顯示紅色
 ms = ms
 all answer = 全部有回應
 no answer: {n} = 無回應: {n}

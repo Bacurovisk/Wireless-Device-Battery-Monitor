@@ -9,6 +9,7 @@ The slowest = সবচেয়ে ধীর
 Each server = প্রতিটি সার্ভার
 Ping every = পিং-এর ব্যবধান
 Slow from = ধীর ধরা হবে
+Red when slow = ধীর হলে লাল
 ms = ms
 all answer = সবাই উত্তর দিচ্ছে
 no answer: {n} = উত্তর নেই: {n}

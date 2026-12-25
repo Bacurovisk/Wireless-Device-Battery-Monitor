@@ -9,6 +9,7 @@ The slowest = Nejpomalejší
 Each server = Každý server
 Ping every = Interval pingu
 Slow from = Pomalý od
+Red when slow = Při pomalém pingu červeně
 ms = ms
 all answer = všechny odpovídají
 no answer: {n} = bez odpovědi: {n}

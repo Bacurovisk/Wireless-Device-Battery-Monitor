@@ -9,6 +9,7 @@ The slowest = 가장 느린 서버
 Each server = 각 서버
 Ping every = 핑 간격
 Slow from = 느림 기준
+Red when slow = 느리면 빨간색
 ms = ms
 all answer = 모두 응답함
 no answer: {n} = 응답 없음: {n}

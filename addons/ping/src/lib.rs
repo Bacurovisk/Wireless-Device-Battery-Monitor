@@ -32,7 +32,7 @@ fn slow() -> i32 {
 }
 
 /// The reading as BatteryHub takes it (docs/ADDONS.md, "Readings").
-fn reading(logs: &[Vec<i32>], each: bool, slow: i32) -> String {
+fn reading(logs: &[Vec<i32>], each: bool, slow: i32, red: bool) -> String {
     let worst = ping::worst(logs);
     // Room for the longest ping of late, so that the widget keeps its width.
     let most = logs.iter().flat_map(|l| l.iter().rev().take(60)).copied().max().unwrap_or(0).max(10);
@@ -42,10 +42,10 @@ fn reading(logs: &[Vec<i32>], each: bool, slow: i32) -> String {
         _ if each => (logs.iter().map(|l| card::figure(ping::now(l))).collect::<Vec<_>>().join(" · "), vec![wide; logs.len()].join(" · ")),
         _ => (card::with_unit(worst), format!("{wide} {}", tr("ms"))),
     };
-    // The ring is full at a slow ping, and red from there on or without an answer.
-    let hot = worst.is_some_and(|ms| ms == LOST || ms > slow);
-    let fill = worst.map_or(0, |ms| if hot { 100 } else { ms * 100 / slow });
-    format!(r#"{{"readings":[{{"widget":"ping","text":"{text}","fill":{fill},"hot":{hot},"beside":false,"room":["{room}"]}}]}}"#)
+    // The ring is full at a slow ping, and red (when the user wants that) from there on or without an answer.
+    let over = worst.is_some_and(|ms| ms == LOST || ms > slow);
+    let fill = worst.map_or(0, |ms| if over { 100 } else { ms * 100 / slow });
+    format!(r#"{{"readings":[{{"widget":"ping","text":"{text}","fill":{fill},"hot":{hot},"beside":false,"room":["{room}"]}}]}}"#, hot = over && red)
 }
 
 /// # Safety
@@ -74,7 +74,7 @@ pub unsafe extern "C" fn bh_addon_run(folder: *const u16, len: usize, ctx: *mut 
                         due = Instant::now() + EVERY;
                     }
                     let logs: Vec<Vec<i32>> = ping::servers().iter().map(|s| s.log()).collect();
-                    let line = reading(&logs, shared::flag("Each", false), slow());
+                    let line = reading(&logs, shared::flag("Each", false), slow(), shared::flag("Red", true));
                     // A card that is open shows more than the reading: it is drawn again with every one.
                     let open = timed && LOOKED.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|t| t.elapsed() < EVERY * 3);
                     if (line != said || open) && !host.say(&line) {
@@ -120,7 +120,8 @@ const MANIFEST: &str = r#"{
  "settings":[
   {"kind":"cycle","key":"Each","glyph":"E90E","name":"On the taskbar","values":[0,1],"names":["The slowest","Each server"],"default":0},
   {"kind":"cycle","key":"PingEvery","glyph":"E916","name":"Ping every","values":[1,2,5,10],"suffix":" s","default":1},
-  {"kind":"cycle","key":"Slow","glyph":"E7BA","name":"Slow from","values":[30,50,80,100,150],"suffix":" ms","default":100}],
+  {"kind":"cycle","key":"Slow","glyph":"E7BA","name":"Slow from","values":[30,50,80,100,150],"suffix":" ms","default":100},
+  {"kind":"toggle","key":"Red","glyph":"E790","name":"Red when slow","default":1}],
  "note":"The list of servers is in the menu: right-click a widget, Ping, Servers...",
  "widgets":[{"key":"ping","name":"Ping","glyph":"E9D9","card":"sys:ping"}]}"#;
 
@@ -142,14 +143,15 @@ mod tests {
     #[test]
     fn a_reading_is_said_in_batteryhubs_protocol() {
         let logs = [vec![20, 21], vec![34], vec![120, LOST]];
-        assert_eq!(reading(&logs[..2], false, 80), r#"{"readings":[{"widget":"ping","text":"34 ms","fill":42,"hot":false,"beside":false,"room":["88 ms"]}]}"#);
-        assert_eq!(reading(&logs, true, 40), r#"{"readings":[{"widget":"ping","text":"21 · 34 · 120","fill":100,"hot":true,"beside":false,"room":["888 · 888 · 888"]}]}"#);
-        assert_eq!(reading(&[vec![LOST]], false, 80), r#"{"readings":[{"widget":"ping","text":"—","fill":100,"hot":true,"beside":false,"room":["88 ms"]}]}"#);
+        assert_eq!(reading(&logs[..2], false, 80, true), r#"{"readings":[{"widget":"ping","text":"34 ms","fill":42,"hot":false,"beside":false,"room":["88 ms"]}]}"#);
+        assert_eq!(reading(&logs, true, 40, true), r#"{"readings":[{"widget":"ping","text":"21 · 34 · 120","fill":100,"hot":true,"beside":false,"room":["888 · 888 · 888"]}]}"#);
+        assert_eq!(reading(&[vec![LOST]], false, 80, true), r#"{"readings":[{"widget":"ping","text":"—","fill":100,"hot":true,"beside":false,"room":["88 ms"]}]}"#);
         // Up to 100 ms the ring fills up, then it is full and red.
         for (ms, said) in [(50, r#""fill":50,"hot":false"#), (100, r#""fill":100,"hot":false"#), (101, r#""fill":100,"hot":true"#)] {
-            assert!(reading(&[vec![ms]], false, SLOW as i32).contains(said), "{ms}");
+            assert!(reading(&[vec![ms]], false, SLOW as i32, true).contains(said), "{ms}");
         }
-        assert_eq!(reading(&[], false, 80), r#"{"readings":[{"widget":"ping","text":"—","fill":0,"hot":false,"beside":false,"room":[""]}]}"#);
+        assert!([101, LOST].into_iter().all(|ms| reading(&[vec![ms]], false, 100, false).contains(r#""fill":100,"hot":false"#)));
+        assert_eq!(reading(&[], false, 80, true), r#"{"readings":[{"widget":"ping","text":"—","fill":0,"hot":false,"beside":false,"room":[""]}]}"#);
     }
 
     /// Every text of the add-on is in every language, with its placeholders.

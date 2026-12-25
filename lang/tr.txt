@@ -13,6 +13,7 @@
 30 days = 30 gün
 1 year = 1 yıl
 Don't read this device = Bu aygıtı okuma
+Stop reading {name}?\n\nIt disappears from BatteryHub, with everything else on the same receiver. To bring it back, open "{menu}" in the right-click menu, pick it there and press "{button}". = {name} artık okunmasın mı?\n\nAynı alıcıdaki diğer her şeyle birlikte BatteryHub'dan kaybolur. Geri getirmek için sağ tık menüsünde "{menu}" seçeneğini açın, aygıtı orada seçin ve "{button}" düğmesine basın.
 Read this device again = Bu aygıtı yeniden oku
 BatteryHub no longer asks this device for its level. = BatteryHub artık bu aygıta düzeyini sormuyor.
 Change folder... = Klasörü değiştir...

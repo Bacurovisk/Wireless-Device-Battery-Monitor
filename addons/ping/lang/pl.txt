@@ -9,6 +9,7 @@ The slowest = Najwolniejszy
 Each server = Każdy serwer
 Ping every = Ping co
 Slow from = Wolny od
+Red when slow = Na czerwono, gdy wolny
 ms = ms
 all answer = wszystkie odpowiadają
 no answer: {n} = brak odpowiedzi: {n}

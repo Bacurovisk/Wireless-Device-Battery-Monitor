@@ -9,6 +9,7 @@ The slowest = Yang paling lambat
 Each server = Setiap server
 Ping every = Ping setiap
 Slow from = Lambat mulai
+Red when slow = Merah saat lambat
 ms = ms
 all answer = semua menjawab
 no answer: {n} = tidak menjawab: {n}

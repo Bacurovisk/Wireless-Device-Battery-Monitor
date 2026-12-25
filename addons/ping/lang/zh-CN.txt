@@ -9,6 +9,7 @@ The slowest = 最慢的
 Each server = 每个服务器
 Ping every = Ping 间隔
 Slow from = 慢速阈值
+Red when slow = 变慢时显示红色
 ms = ms
 all answer = 全部有响应
 no answer: {n} = 无响应: {n}

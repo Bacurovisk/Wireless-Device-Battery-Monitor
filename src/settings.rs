@@ -1379,6 +1379,7 @@ const ITEM_CARD_CHART: usize = 35;
 const ITEM_CARD_TIME: usize = 36;
 const ITEM_BATTERY_ONLY: usize = 37;
 const ITEM_RISE_CHARGING: usize = 38;
+const ITEM_DONT_READ: usize = 54;
 const ITEM_GLOW: usize = 39;
 const ITEM_BUDS: usize = 48; // + index into BudsStyle::ALL
 const ITEM_CONFIGURE: usize = 53;
@@ -1464,6 +1465,8 @@ pub enum DeviceAction {
     /// How long the mouse must rest before an "On hover" card or tooltip opens, in milliseconds.
     CardDelay(u32),
     ToggleBatteryOnly,
+    /// BatteryHub leaves the device alone, after a question (#1151).
+    DontRead,
     ToggleRiseCharging,
     ToggleGlow,
     /// How the widget shows earbuds.
@@ -2020,6 +2023,11 @@ pub fn device_setting_rows(settings_key: &str, d: &DeviceStatus) -> Vec<SettingR
         add(glyph::SYNC, n_("Ask to join devices with the same name"),
             n_("A device connected two ways (for example Bluetooth and a receiver) can be offered as one. This applies to all devices."),
             toggle(ITEM_SAME_NAME_PROMPT, same_name_prompt(settings_key)));
+        // Only what is read over its own receiver or cable can be left alone.
+        if let Some((vid, pid)) = d.hw {
+            add(glyph::NO_BATTERY, n_("Don't read this device"), n_("BatteryHub no longer asks this device for its level."),
+                toggle(ITEM_DONT_READ, crate::device::is_ignored(vid, pid)));
+        }
     }
     rows
 }
@@ -2068,6 +2076,7 @@ pub fn decode_menu_id(id: usize) -> Option<(usize, DeviceAction)> {
         ITEM_CARD_CHART => DeviceAction::ToggleCardChart,
         ITEM_CARD_TIME => DeviceAction::ToggleCardTime,
         ITEM_BATTERY_ONLY => DeviceAction::ToggleBatteryOnly,
+        ITEM_DONT_READ => DeviceAction::DontRead,
         ITEM_RISE_CHARGING => DeviceAction::ToggleRiseCharging,
         ITEM_GLOW => DeviceAction::ToggleGlow,
         i if (ITEM_BUDS..ITEM_BUDS + BudsStyle::ALL.len()).contains(&i) => DeviceAction::Buds(BudsStyle::ALL[i - ITEM_BUDS].0),

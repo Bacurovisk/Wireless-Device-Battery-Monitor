@@ -9,6 +9,7 @@ The slowest = Der langsamste
 Each server = Jeder Server
 Ping every = Ping alle
 Slow from = Langsam ab
+Red when slow = Rot, wenn langsam
 ms = ms
 all answer = alle antworten
 no answer: {n} = keine Antwort: {n}

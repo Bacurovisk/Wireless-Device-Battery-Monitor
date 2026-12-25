@@ -13,6 +13,7 @@
 30 days = 30일
 1 year = 1년
 Don't read this device = 이 장치 읽지 않기
+Stop reading {name}?\n\nIt disappears from BatteryHub, with everything else on the same receiver. To bring it back, open "{menu}" in the right-click menu, pick it there and press "{button}". = {name}을(를) 더 이상 읽지 않을까요?\n\n같은 수신기의 다른 장치와 함께 BatteryHub에서 사라집니다. 되돌리려면 오른쪽 클릭 메뉴에서 "{menu}"을(를) 열고 장치를 선택한 다음 "{button}"을(를) 누르세요.
 Read this device again = 이 장치 다시 읽기
 BatteryHub no longer asks this device for its level. = BatteryHub가 더 이상 이 장치의 잔량을 묻지 않습니다.
 Change folder... = 폴더 변경...

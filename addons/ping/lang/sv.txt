@@ -9,6 +9,7 @@ The slowest = Den långsammaste
 Each server = Varje server
 Ping every = Pinga var
 Slow from = Långsam från
+Red when slow = Rött när långsam
 ms = ms
 all answer = alla svarar
 no answer: {n} = inget svar: {n}

@@ -9,6 +9,7 @@ The slowest = Cel mai lent
 Each server = Fiecare server
 Ping every = Ping la fiecare
 Slow from = Lent de la
+Red when slow = Roșu când e lent
 ms = ms
 all answer = toate răspund
 no answer: {n} = fără răspuns: {n}

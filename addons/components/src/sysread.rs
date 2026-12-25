@@ -30,6 +30,7 @@ pub struct Wanted {
     pub gpu_temp: bool,
     pub net: bool,
     pub disk: bool,
+    pub disk_temp: bool,
 }
 
 impl Wanted {
@@ -52,6 +53,8 @@ pub struct Sample {
     pub net: Option<(Duration, (u64, u64))>,
     /// How busy each disk is, in percent.
     pub disks: Vec<(Drive, i32)>,
+    /// How warm each disk that says it is, in °C.
+    pub disk_temps: Vec<(Drive, i32)>,
 }
 
 /// What is read, and what is remembered between two reads.
@@ -68,7 +71,13 @@ pub struct Reader {
     /// The disks as they were when one last came or went.
     pub drives: Vec<Drive>,
     counted: Vec<u32>,
+    disk_temps: Vec<(Drive, i32)>,
+    /// When the disks were asked last how warm they are.
+    warm: Option<Instant>,
 }
+
+/// A disk takes some 40 ms to say how warm it is, and does not change fast.
+const DISK_TEMPS_EVERY: Duration = Duration::from_secs(10);
 
 impl Reader {
     pub fn choose(&mut self, want: Wanted) {
@@ -133,6 +142,21 @@ impl Reader {
             out.disks = self.drives.iter().filter_map(|d| Some((d.clone(), busy.iter().find(|b| b.0 == d.number)?.1))).collect();
         } else {
             self.disk = None;
+        }
+        if want.disk_temp {
+            if self.warm.is_none_or(|t| t.elapsed() >= DISK_TEMPS_EVERY) {
+                if !want.disk {
+                    self.drives = crate::disks::look();
+                }
+                let before = std::mem::take(&mut self.disk_temps);
+                // One that sleeps is left asleep: what it said last stays.
+                let last = |d: &Drive| before.iter().find(|b| b.0.id == d.id).map(|b| b.1);
+                self.disk_temps = self.drives.iter().filter_map(|d| Some((d.clone(), if crate::disks::asleep(d.number) { last(d) } else { crate::disks::temperature(d.number) }?))).collect();
+                self.warm = Some(Instant::now());
+            }
+            out.disk_temps = self.disk_temps.clone();
+        } else {
+            (self.disk_temps, self.warm) = Default::default();
         }
         out
     }

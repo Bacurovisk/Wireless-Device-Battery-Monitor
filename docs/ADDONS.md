@@ -601,12 +601,15 @@ reading. The widgets without one are drawn by the program, as below.
 - `widget`: which of the widgets of the manifest. `name`: what it is called now, if not as there.
 - `item`: for several readings in one widget of the manifest (two disks, say), what tells them apart,
   letters and digits: `{"widget": "load", "item": "D", "name": "Disk (Lexar NM620)", "percent": 5}`. Each stands on the
-  taskbar as a widget with a place of its own, and is drawn under the key `load#D`. The first one goes
-  without an `item`. The switch in the settings is for all of them.
+  taskbar as a widget with a place of its own, is drawn under the key `load#D`, and has a row with a switch
+  of its own in *My taskbar*. Give each of them an `item`. The switch in the settings is for all of them.
 - Widgets with the same icon, of one add-on or of several, get a number in it from BatteryHub.
+- `caption`: up to 8 letters under the icon, in place of that number: `"TEMP"`, or `"TEMP 2"` for one of
+  several. Not in a ring: there it is the `label` that tells them apart.
 - `percent`: 0 to 100, drawn as a level. Or `text`: up to two lines; a line may start with an arrow.
 - `label`: beside the ring. `fill`: how far the ring goes round. `beside`: the text stands beside
   the ring, not only in the hover card; when `false`, only if the user has the percentage beside rings switched on. `hot`: in red.
+- In the style *Icon only* the icon stands alone, whatever the reading is; it is red when `hot`.
 - `room`: the widest texts there can be, so that the widget does not change its width all the time.
 
 A reading that is left out of a line is gone. Say a line only when something changed. The icon and

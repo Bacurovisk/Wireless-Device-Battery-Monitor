@@ -23,6 +23,7 @@ CPU temperature = CPU-temperatuur
 RAM = RAM
 GPU = GPU
 GPU temperature = GPU-temperatuur
+Disk temperature = Schijftemperatuur
 Network = Netwerk
 Never = Nooit
 Components = Onderdelen

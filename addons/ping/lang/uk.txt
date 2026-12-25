@@ -9,6 +9,7 @@ The slowest = Найповільніший
 Each server = Кожен сервер
 Ping every = Пінгувати кожні
 Slow from = Повільний від
+Red when slow = Червоний, якщо повільний
 ms = мс
 all answer = усі відповідають
 no answer: {n} = немає відповіді: {n}

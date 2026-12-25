@@ -164,6 +164,13 @@ fn a_widget_comes_out_once_after_it_was_switched_on() {
     assert!(!take_turned_on("a-widget"));
 }
 
+/// The add-on `id` says `r` in its widget `key`.
+#[cfg(test)]
+pub(super) fn say(id: &'static str, key: Slot, r: Reading) {
+    lock(&WIDGETS).push(Widget { key, id, name: "Heat".into(), draw: false, glyph: 'x', setting: None, card: None, device: None, copy: false });
+    lock(&OWN).push(Own { id, widgets: Vec::new(), readings: vec![(key, String::new(), r)], menu: Vec::new() });
+}
+
 /// The widgets whose switch is off: not shown from the moment it is, whatever their add-on says.
 static OFF: Mutex<Vec<Slot>> = Mutex::new(Vec::new());
 
@@ -216,6 +223,13 @@ pub(super) fn names() -> Vec<(Slot, String)> {
     lock(&WIDGETS).iter().map(|w| (w.key, said(&w.name))).collect()
 }
 
+/// The widgets of the manifest's widget `of` that show a reading now, with their names: more than the
+/// one, or one that has an `item`. Empty: it is just the widget of the manifest.
+pub(super) fn parts_of(of: &str) -> Vec<(Slot, String)> {
+    let all: Vec<(Slot, String)> = lock(&OWN).iter().flat_map(|o| &o.readings).filter(|r| base(r.0) == base(of)).map(|r| (r.0, said(&r.1))).collect();
+    if all.iter().any(|r| r.0.contains('#')) { all } else { Vec::new() }
+}
+
 /// The widget that shows `d`.
 pub(super) fn slot_of(d: &DeviceStatus) -> Slot {
     let all = lock(&WIDGETS);
@@ -266,14 +280,15 @@ pub(super) struct Row {
 
 /// What an add-on reads, for BatteryHub to show in the widgets' own style: a level (`percent`), or
 /// a `text` (two lines: a block; a line may start with an arrow). `fill`: how far its ring is
-/// round, `label`: what stands beside the ring, with the text when `beside`. `room`: the widest
-/// texts there can be. `hot`: red.
+/// round, `label`: what stands beside the ring, with the text when `beside`. `caption`: what stands
+/// under the icon where there is no ring. `room`: the widest texts there can be. `hot`: red.
 #[derive(Clone, Default, PartialEq)]
 pub(super) struct Reading {
     pub percent: Option<i32>,
     pub text: String,
     pub room: Vec<String>,
     pub label: String,
+    pub caption: String,
     pub fill: Option<i32>,
     pub hot: bool,
     pub beside: bool,
@@ -324,7 +339,7 @@ pub(super) fn take_in(id: &str, o: &JsonObject) -> bool {
         let a = o.GetNamedArray(&HSTRING::from(k)).ok()?;
         Some((0..a.Size().unwrap_or(0).min(32)).filter_map(|i| a.GetObjectAt(i).ok()).collect::<Vec<_>>())
     };
-    let text = |o: &JsonObject, k: &str| o.GetNamedString(&HSTRING::from(k)).map(|v| v.to_string().chars().take(40).collect::<String>()).unwrap_or_default();
+    let text = |o: &JsonObject, k: &str| o.GetNamedString(&HSTRING::from(k)).map(|v| v.to_string().chars().take(if k == "name" { 80 } else { 40 }).collect::<String>()).unwrap_or_default();
     let (widgets, readings, menu) = (list("widgets"), list("readings"), list("menu"));
     let redraw = o.GetNamedBoolean(&HSTRING::from("redraw")).unwrap_or(false);
     let drawn = o.HasKey(&HSTRING::from("drawn")).unwrap_or(false);
@@ -393,7 +408,7 @@ fn reading_in(o: &JsonObject, text: &dyn Fn(&JsonObject, &str) -> String) -> Rea
     let number = |k: &str| o.GetNamedNumber(&HSTRING::from(k)).ok().map(|v| v.round().clamp(0.0, 100.0) as i32);
     let flag = |k: &str, unsaid: bool| o.GetNamedBoolean(&HSTRING::from(k)).unwrap_or(unsaid);
     let room = o.GetNamedArray(&HSTRING::from("room")).ok().map(|a| (0..a.Size().unwrap_or(0).min(8)).filter_map(|i| a.GetStringAt(i).ok()).map(|t| t.to_string().chars().take(40).collect()).collect());
-    Reading { percent: number("percent"), text: text(o, "text"), room: room.unwrap_or_default(), label: text(o, "label"), fill: number("fill"), hot: flag("hot", false), beside: flag("beside", true) }
+    Reading { percent: number("percent"), text: text(o, "text"), room: room.unwrap_or_default(), label: text(o, "label"), caption: text(o, "caption").chars().take(8).collect(), fill: number("fill"), hot: flag("hot", false), beside: flag("beside", true) }
 }
 
 /// What the add-on says of the reading BatteryHub calls `key`.

@@ -2247,6 +2247,37 @@ fn reading_icon(d: &DeviceStatus, view: u32, font: HFONT, light: bool) -> Mask {
     drawn::icon(slot, view, n).unwrap_or_else(|| mask(&drawn::glyph(slot).to_string(), font, light))
 }
 
+/// The rows of `m` from the first with ink to the last.
+fn inked(m: &Mask) -> Mask {
+    let ink = |y: &i32| (0..m.w).any(|x| m.a[(y * m.w + x) as usize] > 60);
+    let (Some(top), Some(bottom)) = ((0..m.h).find(ink), (0..m.h).rev().find(ink)) else { return m.clone() };
+    Mask { w: m.w, h: bottom - top + 1, a: m.a[(top * m.w) as usize..((bottom + 1) * m.w) as usize].to_vec() }
+}
+
+/// How much a captioned icon over a level may stand out above the others, `h` being their height.
+fn sticks_out(h: i32) -> i32 {
+    h / 6 + 1
+}
+
+/// The icon of a reading with the caption its add-on gives it under it. `low`: both together hardly
+/// taller than the icon alone, with a gap below, where the level stands under them.
+fn icon_over(d: &DeviceStatus, caption: &str, font: HFONT, caption_font: HFONT, low: bool, light: bool) -> Mask {
+    let text = inked(&mask(caption, caption_font, light));
+    let full = mask(&DeviceKind::Mouse.glyph().to_string(), font, light).h.max(8);
+    let n = if low { (full - text.h - 1).max(8) } else { full };
+    let slot = drawn::slot_of(d);
+    let icon = drawn::icon(slot, drawn::ICON, n).unwrap_or_else(|| {
+        let g = inked(&mask(&drawn::glyph(slot).to_string(), font, light));
+        if low { scale_mask(&g, n as f32 / g.h.max(1) as f32) } else { g }
+    });
+    let mut both = stack_masks(&icon, &text, 1);
+    if low {
+        both.h = full + sticks_out(full);
+        both.a.resize((both.w * both.h) as usize, 0);
+    }
+    both
+}
+
 fn device_icon(d: &DeviceStatus, font: HFONT, light: bool) -> Mask {
     if d.is_system() {
         return reading_icon(d, drawn::ICON, font, light);
@@ -3065,7 +3096,9 @@ impl App {
             let slot = drawn::slot_of(d);
             let glyph = if d.is_system() { Some(drawn::glyph(slot)) } else { addon_host::device_said(&d.key).map(|s| s.icon.map_or(' ', |i| i.0)) };
             // Not one it draws whole, nor one with a picture of the user's.
-            let Some(glyph) = glyph.filter(|_| !drawn::draws(slot) && self.dev_look(&d.key).icon.is_none()) else { continue };
+            // Nor one whose add-on writes under the icon what it is.
+            let plain = !drawn::draws(slot) && self.dev_look(&d.key).icon.is_none() && drawn::reading(&d.key).is_none_or(|r| r.caption.is_empty());
+            let Some(glyph) = glyph.filter(|_| plain) else { continue };
             icons.push((d.key.clone(), drawn::icon(slot, drawn::ICON, 16).map_or(Err(glyph), |m| Ok(m.a))));
         }
         for (key, _) in &icons {
@@ -3084,6 +3117,14 @@ impl App {
         }
         let number = self.level_mask(&key, &n.to_string(), n as i32, font, light);
         captioned(&icon, &if size < 1.0 { scale_mask(&number, size) } else { number })
+    }
+
+    /// The icon of `d` where there is no ring: with its add-on's caption, or its number.
+    fn icon_of(&mut self, d: &DeviceStatus, icons: HFONT, caption_font: HFONT, vertical: bool, light: bool) -> Mask {
+        match drawn::reading(&d.key).filter(|r| !r.caption.is_empty()) {
+            Some(r) => icon_over(d, &r.caption, icons, caption_font, vertical || (self.compact && !self.show_bar && !self.percent_off), light),
+            None => self.numbered(d, device_icon(d, icons, light), caption_font, light),
+        }
     }
 
     /// Renders the sensors' widgets, each for its own taskbar and in that taskbar's look.
@@ -3615,6 +3656,7 @@ impl App {
         };
         // Ring style: the icon a size between the strip's icons and the bolt, to fit inside the ring.
         let ring_font = if self.ring { self.ring_font(s) } else { bolt };
+        let icon_only = self.percent_off && !self.ring && !self.show_bar;
         let mut pieces: Vec<Piece> = Vec::new();
         for (i, it) in items.iter().enumerate() {
             let Some(d) = &it.dev else {
@@ -3682,7 +3724,7 @@ impl App {
                 continue;
             }
             if let Some(r) = drawn::reading(&d.key).filter(|r| r.percent.is_none()) {
-                if r.text.contains('\n') {
+                if r.text.contains('\n') && !icon_only {
                     // One picture of its own, so the compact style leaves it as it is; there the
                     // block is as tall as the other items' icon and level lines together. A vertical
                     // taskbar has the compact style's two lines everywhere, so it reuses it.
@@ -3701,10 +3743,13 @@ impl App {
                 let Some(fill) = r.fill.filter(|_| self.ring) else {
                     let mut icon_piece = match custom_piece(Some(i), kept.icon.as_deref(), px(24.0), own, alpha, px(5.0)) {
                         Some(p) => p,
-                        None => Piece::new(Some(i), self.numbered(d, device_icon(d, icons, light), caption_font, light), own, alpha, px(5.0)),
+                        None => Piece::new(Some(i), self.icon_of(d, icons, caption_font, vertical, light), if icon_only && r.hot { red } else { own }, alpha, px(5.0)),
                     };
                     icon_piece.glow = glow;
                     pieces.push(icon_piece);
+                    if icon_only {
+                        continue;
+                    }
                     pieces.push(match r.fill.filter(|_| self.show_bar) {
                         Some(fill) => Piece::block(Some(i), &level_bar((!self.percent_off).then_some((value, tint(r.hot))), fill, fg, tint(r.hot), s, vertical), alpha, 0),
                         None => Piece::new(Some(i), value, tint(r.hot), alpha, 0),
@@ -3779,7 +3824,7 @@ impl App {
             let is_sys = d.is_system();
             let show_bar = self.show_bar;
             // A level that is unknown is said with its "?", never by an empty bar or ring alone.
-            let show_pct = if self.ring { self.ring_percent } else { !self.percent_off || (is_sys && !show_bar) } || (d.percent < 0 && (self.ring || show_bar))
+            let show_pct = if self.ring { self.ring_percent } else { !self.percent_off || (is_sys && d.percent < 0 && !show_bar) } || (d.percent < 0 && (self.ring || show_bar))
                 // "One percentage" is a layout about the number: shown in ring style too.
                 || lowest.is_some();
             let has_right = show_pct || show_bar;
@@ -3841,7 +3886,7 @@ impl App {
                 let mut icon_piece = match custom_piece(Some(i), kept.icon.as_deref(), px(24.0), icon_tint(low), alpha, icon_gap) {
                     Some(p) => p,
                     None => {
-                        let mut icon = self.numbered(d, device_icon(d, icons, light), caption_font, light);
+                        let mut icon = self.icon_of(d, icons, caption_font, vertical, light);
                         if let Some(c) = captions.get(&i) {
                             icon = captioned(&icon, &mask(c, caption_font, light));
                         }
@@ -4072,9 +4117,10 @@ impl App {
         let mut ys = vec![None; pieces.len()];
         let mut ranges: Vec<(i32, i32)> = vec![(0, 0); n];
         // Compact: icons and levels differ in height; every device gets the same two lines.
-        let (mut icon_h, mut row_h) = compact_lines(&pieces.iter().map(|p| (p.dev, if p.whole { 0 } else { p.m.h })).collect::<Vec<_>>());
+        let all = self.compact_heights(s);
+        let captioned = |h: i32| h > all.0 && h <= all.0 + sticks_out(all.0);
+        let (mut icon_h, mut row_h) = compact_lines(&pieces.iter().map(|p| (p.dev, if p.whole { 0 } else if captioned(p.m.h) { all.0 } else { p.m.h })).collect::<Vec<_>>());
         if compact {
-            let all = self.compact_heights(s);
             (icon_h, row_h) = (icon_h.max(all.0), row_h.max(all.1));
         }
         let mut x = pad;
@@ -4101,7 +4147,8 @@ impl App {
                 let y = ((h - icon_h - gap - row_h) / 2).max(0);
                 cx = icon.m.w.max(row_w);
                 xs[first] = start + (cx - icon.m.w) / 2;
-                ys[first] = Some(y + (icon_h - icon.m.h) / 2);
+                let over = icon_h - icon.m.h;
+                ys[first] = Some((y + if over < 0 { over } else { over / 2 }).max(0));
                 for j in first + 1..k {
                     xs[j] += (cx - row_w) / 2 - row_start;
                     ys[j] = Some(y + icon_h + gap + (row_h - pieces[j].m.h) / 2);
@@ -9457,6 +9504,10 @@ impl App {
             if keys.contains(k) {
                 return true;
             }
+            // Missing because the user wants it left alone.
+            if t.status.hw.is_some_and(|(v, p)| batteryhub::device::is_ignored(v, p)) {
+                return false;
+            }
             let present = batteryhub::device::hid_device_present(&t.status);
             t.keep_after_missed_read(present, self.kept.contains(k), self.keep_hours)
         });
@@ -12296,6 +12347,10 @@ const SHORT_ROOM_TEXT: &str = n_(
 const MIRROR_ON_TEXT: &str = n_("Mirror other widgets is on.\n\nThe widgets on all your taskbars now look and behave the same: moving the widget, changing its position or height, or dragging a device to another place on one taskbar changes every taskbar alike. Each widget is still drawn for its own monitor (its own scaling and resolution).");
 const MIRROR_OFF_TEXT: &str = n_("Mirror other widgets is off.\n\nEach taskbar's widget is now on its own: right-click the widget on a monitor to change its position and height there, and drag its devices into an order of its own. What you set on one taskbar no longer changes the others. Each widget starts where it is now.");
 
+const DONT_READ_QUESTION: &str = n_(
+    "Stop reading {name}?\n\nIt disappears from BatteryHub, with everything else on the same receiver. To bring it back, open \"{menu}\" in the right-click menu, pick it there and press \"{button}\"."
+);
+
 const BATTERY_ONLY_QUESTION: &str = n_(
     "Use Battery only for {name}?\n\nIts battery history and statistics are deleted, and from now on nothing is recorded or worked out for it: only its level is shown. This cannot be undone."
 );
@@ -12493,6 +12548,20 @@ fn device_action(
             }
             settings::set_battery_only(SETTINGS_KEY, &d.key, on);
             with_app(|a| a.card_cache.clear());
+        }
+        DeviceAction::DontRead => {
+            let (Some(main), Some((vid, pid))) = (with_app(|a| a.main), d.hw) else { return };
+            let text = trf(DONT_READ_QUESTION, &[("name", &d.name), ("menu", &tr("Request support for a device...")), ("button", &tr("Read this device again"))]);
+            let title = windows::core::HSTRING::from(tr("Don't read this device"));
+            if unsafe { MessageBoxW(Some(main), &windows::core::HSTRING::from(text), &title, MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_SETFOREGROUND) } != IDYES {
+                return;
+            }
+            if batteryhub::device::set_ignored(vid, pid, true) {
+                with_app(|a| {
+                    a.devchange = true;
+                    a.start_poll();
+                });
+            }
         }
         DeviceAction::ToggleGlow => {
             settings::set_glow(SETTINGS_KEY, &d.key, !settings::glow(SETTINGS_KEY, &d.key));
@@ -14960,8 +15029,8 @@ mod tests {
     #[test]
     fn a_reading_has_a_bar_like_a_battery() {
         let cpu = |percent| DeviceStatus { kind: DeviceKind::Reading, ..speaker(percent) };
-        // The number over the bar; the bar alone; without bars the number stays.
-        for (show_bar, percent_off, layers) in [(true, false, true), (true, true, true), (false, true, false)] {
+        // The number over the bar; the bar alone; no bar.
+        for (show_bar, percent_off, layers) in [(true, false, true), (true, true, true), (false, false, false)] {
             let mut app = App { show_bar, percent_off, ..Default::default() };
             let (reading, battery) = (pieces_of(&mut app, cpu(50)), pieces_of(&mut app, speaker(50)));
             assert_eq!(reading.len(), 2, "bar {show_bar}, no number {percent_off}");
@@ -14970,6 +15039,23 @@ mod tests {
                 assert_eq!((reading[1].m.w, reading[1].m.h), (battery[1].m.w, battery[1].m.h));
             }
         }
+    }
+
+
+    #[test]
+    fn icon_only_is_the_icon_alone_whatever_an_add_on_reads() {
+        let said = |key: &'static str, text: &str| {
+            drawn::say("icon-only", key, drawn::Reading { text: text.into(), fill: Some(40), caption: "TEMP".into(), ..Default::default() });
+            DeviceStatus { key: format!("sys:{key}"), kind: DeviceKind::Reading, ..speaker(-1) }
+        };
+        let (heat, speed) = (said("io-heat", "40 °C"), said("io-speed", "↑ 1K\n↓ 2K"));
+        let mut app = App { percent_off: true, ..Default::default() };
+        for d in [&heat, &speed, &DeviceStatus { key: "sys:io-load".into(), kind: DeviceKind::Reading, ..speaker(50) }] {
+            assert_eq!(pieces_of(&mut app, d.clone()).len(), 1, "{}", d.key);
+        }
+        // Over the level the icon and its caption are made to fit two lines of the taskbar.
+        let mut app = App { compact: true, ..Default::default() };
+        assert!(pieces_of(&mut app, heat)[0].m.h * 2 < 48);
     }
 
     #[test]

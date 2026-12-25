@@ -9,6 +9,7 @@ The slowest = ที่ช้าที่สุด
 Each server = แต่ละเซิร์ฟเวอร์
 Ping every = ปิงทุก
 Slow from = ถือว่าช้าตั้งแต่
+Red when slow = แสดงสีแดงเมื่อช้า
 ms = ms
 all answer = ตอบกลับทั้งหมด
 no answer: {n} = ไม่ตอบกลับ: {n}

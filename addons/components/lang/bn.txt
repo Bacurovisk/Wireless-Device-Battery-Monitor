@@ -23,6 +23,7 @@ CPU temperature = CPU তাপমাত্রা
 RAM = RAM
 GPU = GPU
 GPU temperature = GPU তাপমাত্রা
+Disk temperature = ডিস্কের তাপমাত্রা
 Network = নেটওয়ার্ক
 Never = কখনো না
 Components = যন্ত্রাংশ

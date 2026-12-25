@@ -65,12 +65,12 @@ impl Dash {
     /// What the side panel lists: the widgets, and with "each device as its own widget" every
     /// device too, under the devices, so each can be moved by itself.
     fn listed(&self) -> Vec<Entry> {
-        let mut all = entries();
+        let (_, windows, parts) = windows_now();
+        let mut all = with_parts(entries(), &parts);
         if crate::util::reg_get_dword(SETTINGS_KEY, "SplitDevices").unwrap_or(1) != 0 {
             let at = all.iter().position(|e| e.key == "devices").map_or(0, |i| i + 1);
             // Only the devices that have a widget of their own now: the one left in the devices'
             // widget moves with it. And the ones switched off, so that they can be switched on here too.
-            let windows = windows_now().1;
             let hidden = crate::settings::hidden(SETTINGS_KEY);
             let own_widget = |key: &str| windows.iter().any(|w| w.0.split(['+', '\u{1f}']).any(|k| k.strip_prefix("dev:") == Some(key)));
             let own: Vec<Entry> = self
@@ -83,6 +83,18 @@ impl Dash {
         }
         all
     }
+}
+
+/// `all` with a row for each of the `parts` (key, name) in place of the widget they are of: every
+/// disk by itself, say.
+fn with_parts(all: Vec<Entry>, parts: &[(String, String)]) -> Vec<Entry> {
+    let base = crate::addons::widget::base;
+    all.into_iter()
+        .flat_map(|e| {
+            let of: Vec<Entry> = parts.iter().filter(|p| base(&p.0) == e.key).map(|p| Entry { key: p.0.clone(), name: if p.1.is_empty() { e.name.clone() } else { p.1.clone() }, ..e.clone() }).collect();
+            if of.is_empty() { vec![e] } else { of }
+        })
+        .collect()
 }
 
 /// The key a widget has among the devices, when it is one of them.
@@ -209,37 +221,43 @@ fn live(out: &Buffer, from: RECT, to: RECT, moving: bool) -> bool {
 fn row_of(keys: &str) -> &str {
     match keys.split('+').next().unwrap_or(keys) {
         k if k.starts_with("dev:") => "devices",
-        k => crate::addons::widget::base(k),
+        k => k,
     }
 }
 
-/// The taskbars and the labelled widget windows now on the screens.
-fn windows_now() -> (Vec<RECT>, Vec<(String, RECT)>) {
+/// A widget's window: its name and where it is.
+type Shown = (String, RECT);
+
+/// The taskbars and the labelled widget windows now on the screens; and (key, name) of the widgets
+/// that are one of several, hidden or not.
+fn windows_now() -> (Vec<RECT>, Vec<Shown>, Vec<(String, String)>) {
     #[derive(Default)]
     struct Found {
         bars: Vec<(HWND, RECT)>,
-        widgets: Vec<(String, RECT)>,
+        widgets: Vec<Shown>,
+        parts: Vec<(String, String)>,
     }
     fn look(h: HWND, found: &mut Found) {
         unsafe {
-            if !IsWindowVisible(h).as_bool() {
-                return;
-            }
+            let visible = IsWindowVisible(h).as_bool();
             let mut class = [0u16; 64];
             let n = GetClassNameW(h, &mut class).max(0) as usize;
             let class = String::from_utf16_lossy(&class[..n]);
             let mut r = RECT::default();
             if class == "Shell_TrayWnd" || class == "Shell_SecondaryTrayWnd" {
-                if GetWindowRect(h, &mut r).is_ok() {
+                if visible && GetWindowRect(h, &mut r).is_ok() {
                     found.bars.push((h, r));
                 }
             } else if class.starts_with("BatteryHub") {
                 let mut text = [0u16; 512];
                 let n = GetWindowTextW(h, &mut text).max(0) as usize;
-                if let Some(keys) = String::from_utf16_lossy(&text[..n]).strip_prefix(LABEL)
-                    && GetWindowRect(h, &mut r).is_ok()
-                    && r.right - r.left > 2
-                {
+                let text = String::from_utf16_lossy(&text[..n]);
+                let Some(label) = text.strip_prefix(LABEL) else { return };
+                let (keys, name) = label.split_once('\t').map_or((label, None), |l| (l.0, Some(l.1)));
+                if let Some(name) = name.filter(|_| !found.parts.iter().any(|p| p.0 == keys)) {
+                    found.parts.push((keys.to_owned(), name.to_owned()));
+                }
+                if visible && GetWindowRect(h, &mut r).is_ok() && r.right - r.left > 2 {
                     found.widgets.push((keys.to_owned(), r));
                 }
             }
@@ -257,7 +275,9 @@ fn windows_now() -> (Vec<RECT>, Vec<(String, RECT)>) {
             let _ = EnumChildWindows(Some(bar), Some(each), to);
         }
     }
-    (found.bars.into_iter().map(|b| b.1).collect(), found.widgets)
+    // Windows gives the windows in the order of the last ones moved: the rows would change places.
+    found.parts.sort();
+    (found.bars.into_iter().map(|b| b.1).collect(), found.widgets, found.parts)
 }
 
 fn scope_id(screens: &[Screen], scope: usize) -> String {
@@ -299,7 +319,7 @@ fn is_on(key: &str, device: Option<&str>, seen: &Seen) -> bool {
     if let Some(device) = device {
         return !seen.hidden.contains(device);
     }
-    let off = |at: &str| seen.off.split(';').filter_map(|e| e.split_once('@')).any(|e| e == (key, at));
+    let off = |at: &str| seen.off.split(';').filter_map(|e| e.split_once('@')).any(|(k, a)| (k == key || k == crate::addons::widget::base(key)) && a == at);
     !off("*") && (seen.on.is_empty() || !seen.on.iter().all(|at| off(at))) && crate::addons::widget::wanted(key)
 }
 
@@ -460,7 +480,7 @@ impl Dash {
         // The monitors as Windows has them arranged, and on them the taskbars and the widgets off
         // them, all to one scale and as they look now.
         let screens = screens();
-        let (bars, widgets) = windows_now();
+        let (bars, widgets, _) = windows_now();
         let hint = px(30.0);
         let part = RECT { left: stage.left + px(12.0), top: stage.top + px(12.0), right: stage.right - px(12.0), bottom: stage.bottom - hint };
         let (pw, ph) = (part.right - part.left, part.bottom - part.top);
@@ -680,12 +700,23 @@ mod tests {
     }
 
     #[test]
+    fn each_of_several_has_a_row_in_place_of_the_widget_they_are_of() {
+        let e = |key: &str| Entry { key: key.into(), name: key.into(), glyph: "x".into(), section: "s".into(), device: None };
+        let parts = [("disk#a", "Disk (A)"), ("disk#b", "")].map(|p| (p.0.to_owned(), p.1.to_owned()));
+        let rows = |parts: &[(String, String)]| with_parts(vec![e("cpu"), e("disk"), e("net")], parts).into_iter().map(|e| (e.key, e.name)).collect::<Vec<_>>();
+        let pair = |a: &str, b: &str| (a.to_owned(), b.to_owned());
+        assert_eq!(rows(&parts), [pair("cpu", "cpu"), pair("disk#a", "Disk (A)"), pair("disk#b", "disk"), pair("net", "net")]);
+        assert_eq!(rows(&[]).len(), 3);
+    }
+
+    #[test]
     fn a_widget_is_off_on_the_monitor_it_was_switched_off_on() {
-        let seen = |on: &[&str]| Seen { on: on.iter().map(|s| s.to_string()).collect(), off: "a-widget@0,0;clock@*;b@0,0;b@-1080,-441".into(), hidden: Default::default() };
+        let seen = |on: &[&str]| Seen { on: on.iter().map(|s| s.to_string()).collect(), off: "a-widget@0,0;clock@*;disks@0,0;disks#b@*;b@0,0;b@-1080,-441".into(), hidden: Default::default() };
         assert!(!is_on("a-widget", None, &seen(&["0,0"])));
         assert!(is_on("a-widget", None, &seen(&["-1080,-441"])) && is_on("a-widget", None, &seen(&["0,0", "-1080,-441"])));
         assert!(!is_on("clock", None, &seen(&["-1080,-441"])));
         assert!(!is_on("b", None, &seen(&["0,0", "-1080,-441"])), "off on each of them is off");
+        assert!(!is_on("disks#a", None, &seen(&["0,0"])) && is_on("disks#a", None, &seen(&["-1080,-441"])) && !is_on("disks#b", None, &seen(&["-1080,-441"])));
         assert!(is_on("devices", None, &seen(&["0,0", "-1080,-441"])));
     }
 }

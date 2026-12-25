@@ -9,6 +9,7 @@ The slowest = De traagste
 Each server = Elke server
 Ping every = Ping elke
 Slow from = Traag vanaf
+Red when slow = Rood bij traag
 ms = ms
 all answer = alle antwoorden
 no answer: {n} = geen antwoord: {n}

@@ -9,6 +9,7 @@ The slowest = A leglassabb
 Each server = Minden szerver
 Ping every = Ping gyakorisága
 Slow from = Lassú ettől
+Red when slow = Piros, ha lassú
 ms = ms
 all answer = mind válaszol
 no answer: {n} = nincs válasz: {n}

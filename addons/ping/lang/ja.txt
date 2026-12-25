@@ -9,6 +9,7 @@ The slowest = 最も遅いサーバー
 Each server = 各サーバー
 Ping every = Ping の間隔
 Slow from = 遅いとみなす値
+Red when slow = 遅いときは赤
 ms = ms
 all answer = すべて応答あり
 no answer: {n} = 応答なし: {n}

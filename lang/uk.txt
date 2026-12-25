@@ -13,6 +13,7 @@
 30 days = 30 днів
 1 year = 1 рік
 Don't read this device = Не опитувати пристрій
+Stop reading {name}?\n\nIt disappears from BatteryHub, with everything else on the same receiver. To bring it back, open "{menu}" in the right-click menu, pick it there and press "{button}". = Більше не опитувати {name}?\n\nПристрій зникне з BatteryHub разом з усім іншим на тому ж приймачі. Щоб повернути його, відкрийте «{menu}» у меню правої кнопки миші, виберіть його там і натисніть «{button}».
 Read this device again = Знову опитувати пристрій
 BatteryHub no longer asks this device for its level. = BatteryHub більше не запитує заряд у цього пристрою.
 Change folder... = Змінити папку...

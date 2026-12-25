@@ -23,6 +23,7 @@ CPU temperature = CPU sıcaklığı
 RAM = RAM
 GPU = GPU
 GPU temperature = GPU sıcaklığı
+Disk temperature = Disk sıcaklığı
 Network = Ağ
 Never = Asla
 Components = Bileşenler

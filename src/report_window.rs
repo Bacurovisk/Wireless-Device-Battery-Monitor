@@ -231,12 +231,12 @@ fn create_embedded() {
     } else {
         add(w!("STATIC"), &tr("Is one of your devices not shown? Pick it below. Send copies what is shown here and opens the device-requests forum on BatteryHub's Discord: make a new post for the device and paste it there."), 0, -2, L, 0, W, 58, none);
         label(&tr("Device"), 66);
-        add(w!("BUTTON"), &tr("Don't read this device"), button, IDC_IGNORE, L + W - 300, 58, 300, 28, none);
+        add(w!("BUTTON"), &tr("Read this device again"), button, IDC_IGNORE, L + W - 300, 58, 300, 28, none);
         let dev = list(IDC_DEVICE, 92, 340);
         send(dev, CB_ADDSTRING, 0, HSTRING::from(tr("Scanning devices...")).as_ptr() as isize);
         send(dev, CB_SETCURSEL, 0, 0);
         enable(IDC_DEVICE, false);
-        enable(IDC_IGNORE, false);
+        show_ignored();
         label(&tr("Device name (as it's sold)"), 144);
         field(IDC_MODEL, 170, 38, ES_AUTOHSCROLL, MODEL_MAX);
         label(&tr("Type"), 222);
@@ -527,12 +527,12 @@ fn create_controls() {
     let intro = tr("Is one of your devices not shown? Pick it below. Send copies what is shown here and opens the device-requests forum on BatteryHub's Discord: make a new post for the device and paste it there.");
     add(w!("STATIC"), &intro, 0, -1, L, 12, W, 64, none);
     add(w!("STATIC"), &tr("Device"), 0, -1, L, 82, W - 230, 18, none);
-    add(w!("BUTTON"), &tr("Don't read this device"), tab, IDC_IGNORE, L + W - 224, 76, 224, 22, none);
+    add(w!("BUTTON"), &tr("Read this device again"), tab, IDC_IGNORE, L + W - 224, 76, 224, 22, none);
     let dev = add(w!("COMBOBOX"), "", CBS_DROPDOWNLIST | WS_VSCROLL.0 | tab, IDC_DEVICE, L, 100, W, 320, none);
     send(dev, CB_ADDSTRING, 0, HSTRING::from(tr("Scanning devices...")).as_ptr() as isize);
     send(dev, CB_SETCURSEL, 0, 0);
     enable(IDC_DEVICE, false);
-    enable(IDC_IGNORE, false);
+    show_ignored();
     add(w!("STATIC"), &tr("Device name (as it's sold)"), 0, -1, L, 132, W, 18, none);
     let model = add(w!("EDIT"), "", ES_AUTOHSCROLL | tab, IDC_MODEL, L, 150, W, 24, edge);
     send(model, EM_LIMITTEXT, MODEL_MAX, 0);
@@ -624,10 +624,12 @@ fn selected_id() -> Option<(u16, u16)> {
     selected().map(|c| (c.vid, c.pid)).filter(|id| id.0 != 0)
 }
 
+/// The way back for one that was left alone (in the device's settings): the button is there only then.
 fn show_ignored() {
-    let id = selected_id();
-    set_text(IDC_IGNORE, &if id.is_some_and(|(v, p)| crate::device::is_ignored(v, p)) { tr("Read this device again") } else { tr("Don't read this device") });
-    enable(IDC_IGNORE, id.is_some());
+    let on = selected_id().is_some_and(|(v, p)| crate::device::is_ignored(v, p));
+    unsafe {
+        let _ = ShowWindow(item(IDC_IGNORE), if on { SW_SHOW } else { SW_HIDE });
+    }
 }
 
 fn on_device_changed() {
@@ -886,10 +888,8 @@ extern "system" fn proc_(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                     }
                     IDC_IGNORE => {
                         if let Some((vid, pid)) = selected_id() {
-                            let on = !crate::device::is_ignored(vid, pid);
-                            let done = crate::device::set_ignored(vid, pid, on);
+                            crate::device::set_ignored(vid, pid, false);
                             show_ignored();
-                            set_text(IDC_STATUS, &if on && done { tr("BatteryHub no longer asks this device for its level.") } else { String::new() });
                         }
                     }
                     IDC_COPY if feedback() => {

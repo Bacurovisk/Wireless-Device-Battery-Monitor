@@ -4,9 +4,10 @@ use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::Storage::FileSystem::{CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING};
 use windows::Win32::System::IO::DeviceIoControl;
 use windows::Win32::System::Ioctl::{
-    IOCTL_STORAGE_CHECK_VERIFY2, IOCTL_STORAGE_GET_DEVICE_NUMBER, IOCTL_STORAGE_QUERY_PROPERTY, PropertyStandardQuery, STORAGE_DEVICE_DESCRIPTOR, STORAGE_DEVICE_NUMBER, STORAGE_PROPERTY_QUERY,
-    StorageDeviceProperty,
+    IOCTL_STORAGE_CHECK_VERIFY2, IOCTL_STORAGE_GET_DEVICE_NUMBER, IOCTL_STORAGE_QUERY_PROPERTY, PropertyStandardQuery, STORAGE_DEVICE_DESCRIPTOR, STORAGE_DEVICE_NUMBER, STORAGE_PROPERTY_QUERY, STORAGE_TEMPERATURE_DATA_DESCRIPTOR,
+    StorageDeviceProperty, StorageDeviceTemperatureProperty,
 };
+use windows::Win32::System::Power::GetDevicePowerState;
 
 /// Windows numbers them from 0; nobody has more.
 const MOST: u32 = 32;
@@ -75,6 +76,29 @@ fn read(number: u32) -> Option<(String, String)> {
     Some((format!("{} {}", text(d.VendorIdOffset), text(d.ProductIdOffset)), text(d.SerialNumberOffset)))
 }
 
+/// The disk is spun down or in a low power state.
+pub fn asleep(number: u32) -> bool {
+    let mut on = windows::core::BOOL(1);
+    Open::new(&format!(r"\\.\PhysicalDrive{number}")).is_some_and(|d| unsafe { GetDevicePowerState(d.0, &mut on) }.as_bool() && !on.as_bool())
+}
+
+/// How warm the disk says it is, in °C, as Windows' Task Manager asks it; none when it does not say.
+pub fn temperature(number: u32) -> Option<i32> {
+    let disk = Open::new(&format!(r"\\.\PhysicalDrive{number}"))?;
+    let ask = STORAGE_PROPERTY_QUERY { PropertyId: StorageDeviceTemperatureProperty, QueryType: PropertyStandardQuery, ..Default::default() };
+    let mut buf = [0u64; 64];
+    if !disk.ask(IOCTL_STORAGE_QUERY_PROPERTY, Some(&ask), &mut buf) {
+        return None;
+    }
+    celsius(unsafe { &*buf.as_ptr().cast::<STORAGE_TEMPERATURE_DATA_DESCRIPTOR>() })
+}
+
+/// The first sensor is the disk as a whole, the others are parts of it. One that is not read says
+/// -32768, some say 0.
+fn celsius(d: &STORAGE_TEMPERATURE_DATA_DESCRIPTOR) -> Option<i32> {
+    (d.InfoCount > 0).then_some(i32::from(d.TemperatureInfo[0].Temperature)).filter(|c| (1..=150).contains(c))
+}
+
 fn named(found: Vec<(u32, String, String)>, system: Option<u32>) -> Vec<Drive> {
     let mut all: Vec<Drive> = Vec::new();
     for (number, model, serial) in found {
@@ -130,8 +154,20 @@ mod tests {
     }
 
     #[test]
+    fn a_disk_that_does_not_say_how_warm_it_is_has_no_temperature() {
+        let of = |count, c| {
+            let mut d = STORAGE_TEMPERATURE_DATA_DESCRIPTOR { InfoCount: count, ..Default::default() };
+            d.TemperatureInfo[0].Temperature = c;
+            celsius(&d)
+        };
+        assert_eq!([of(3, 39), of(1, i16::MIN), of(1, 0), of(0, 39)], [Some(39), None, None, None]);
+    }
+
+    #[test]
     #[ignore = "reads this PC"]
     fn live() {
-        println!("{:#?}", look());
+        for d in look() {
+            println!("{d:?} asleep {} {:?} °C", asleep(d.number), temperature(d.number));
+        }
     }
 }

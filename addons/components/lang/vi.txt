@@ -23,6 +23,7 @@ CPU temperature = Nhiệt độ CPU
 RAM = RAM
 GPU = GPU
 GPU temperature = Nhiệt độ GPU
+Disk temperature = Nhiệt độ ổ đĩa
 Network = Mạng
 Never = Không bao giờ
 Components = Linh kiện

@@ -13,6 +13,7 @@
 30 days = 30 dagen
 1 year = 1 jaar
 Don't read this device = Dit apparaat niet uitlezen
+Stop reading {name}?\n\nIt disappears from BatteryHub, with everything else on the same receiver. To bring it back, open "{menu}" in the right-click menu, pick it there and press "{button}". = {name} niet meer uitlezen?\n\nHet verdwijnt uit BatteryHub, samen met al het andere op dezelfde ontvanger. Om het terug te halen, open je "{menu}" in het rechtermuisknopmenu, kies je het daar en druk je op "{button}".
 Read this device again = Dit apparaat weer uitlezen
 BatteryHub no longer asks this device for its level. = BatteryHub vraagt dit apparaat niet meer om het niveau.
 Change folder... = Map wijzigen...

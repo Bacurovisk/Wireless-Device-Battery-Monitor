@@ -13,6 +13,7 @@
 30 days = 30 dni
 1 year = 1 rok
 Don't read this device = Nie czytaj tego urządzenia
+Stop reading {name}?\n\nIt disappears from BatteryHub, with everything else on the same receiver. To bring it back, open "{menu}" in the right-click menu, pick it there and press "{button}". = Przestać czytać {name}?\n\nUrządzenie zniknie z BatteryHub razem ze wszystkim innym na tym samym odbiorniku. Aby je przywrócić, otwórz „{menu}” w menu prawego przycisku myszy, wybierz je tam i naciśnij „{button}”.
 Read this device again = Czytaj znów to urządzenie
 BatteryHub no longer asks this device for its level. = BatteryHub nie pyta już tego urządzenia o poziom.
 Change folder... = Zmień folder...

@@ -501,6 +501,16 @@ fn switched(mut list: Vec<String>, key: &str, scope: &str, show: bool, monitors:
     list
 }
 
+/// The list where `of` is no longer switched off as a whole but each of its `parts`.
+fn spread(list: Vec<String>, of: &str, parts: &[String]) -> Vec<String> {
+    list.into_iter()
+        .flat_map(|e| match e.split_once('@') {
+            Some((k, at)) if k == of => parts.iter().map(|p| format!("{p}@{at}")).collect(),
+            _ => vec![e],
+        })
+        .collect()
+}
+
 /// What the dashboard's "My taskbar" page asks for: "show|key|scope|0/1", "side|key|scope|side"
 /// or "preset|number".
 pub(super) fn command(a: &mut App, text: &str) {
@@ -531,6 +541,18 @@ pub(super) fn command(a: &mut App, text: &str) {
             let monitors: Vec<String> = std::iter::once(a.taskbar).chain(a.mirrors.iter().map(|m| m.0)).map(monitor_of).collect();
             let mut list = off();
             match drawn::switch_of(key) {
+                // One of several in a widget of the add-on, whose switch is for all of them.
+                own if key.contains('#') => {
+                    let parts: Vec<String> = drawn::parts_of(key).into_iter().map(|p| p.0.to_owned()).collect();
+                    list = switched(spread(list, batteryhub::addons::widget::base(key), &parts), key, scope, show, &monitors);
+                    if let Some((id, setting)) = own
+                        && !parts.is_empty()
+                        && parts.iter().all(|p| off_on_all(&list, p, &monitors))
+                    {
+                        batteryhub::addons::store::set(id, &setting, "0");
+                        list = parts.iter().fold(list, |l, p| switched(l, p, "*", true, &monitors));
+                    }
+                }
                 // Everywhere: the add-on itself knows, and reads nothing for a widget nobody sees.
                 Some((id, setting)) if *scope == "*" => {
                     batteryhub::addons::store::set(id, &setting, if show { "1" } else { "0" });
@@ -728,7 +750,8 @@ fn send_home(keys: &[&str]) {
     save();
 }
 
-/// Names the widgets' windows, for the dashboard's picture of where they are.
+/// Names the widgets' windows, for the dashboard's picture of where they are. One of several of an
+/// add-on's widget has behind a tab what it is called.
 fn label(a: &App) {
     thread_local! {
         static SAID: RefCell<HashMap<isize, String>> = RefCell::new(HashMap::new());
@@ -736,7 +759,11 @@ fn label(a: &App) {
     let mut names: Vec<(isize, String)> = std::iter::once(a.strip)
         .chain(a.mirrors.iter().map(|m| m.1))
         .chain(a.sensor_strips.iter().map(|m| m.1))
-        .filter_map(|h| Some((h.0 as isize, name_of(a, h)?.to_owned())))
+        .filter_map(|h| {
+            let key = name_of(a, h)?;
+            let part = drawn::parts_of(key).into_iter().find(|p| p.0 == key);
+            Some((h.0 as isize, part.map_or_else(|| key.to_owned(), |p| format!("{key}\t{}", p.1))))
+        })
         .collect();
     names.extend(floats(|l| l.iter().filter(|f| f.hwnd != 0).map(|f| (f.hwnd, f.keys.join("+"))).collect::<Vec<_>>()));
     for (h, name) in names {
@@ -794,7 +821,8 @@ pub(super) fn settle_off(a: &App) {
     if monitors.len() < 2 {
         return;
     }
-    let keys: Vec<String> = list.iter().filter_map(|e| Some(e.split_once('@')?.0.to_owned())).collect();
+    // One of several has no switch of its own: its add-on's is for all of them.
+    let keys: Vec<String> = list.iter().filter_map(|e| Some(e.split_once('@')?.0.to_owned())).filter(|k| !k.contains('#')).collect();
     for key in keys {
         if off_on_all(&list, &key, &monitors)
             && let Some((id, setting)) = drawn::switch_of(&key)
@@ -3325,6 +3353,17 @@ mod tests {
         assert_eq!(off, ["cpu@*"]);
         assert_eq!(switched(off.clone(), "cpu", "0,0", true, &monitors), ["cpu@-1080,-441"]);
         assert!(switched(off, "cpu", "*", true, &monitors).is_empty());
+    }
+
+    #[test]
+    fn one_of_several_is_switched_by_itself() {
+        let monitors: Vec<String> = ["0,0", "-1080,-441"].map(String::from).into();
+        let parts: Vec<String> = ["disk#a", "disk#b"].map(String::from).into();
+        // All of them were off on one monitor: one comes back, the other stays off there.
+        let list = spread(vec!["cpu@*".into(), "disk@0,0".into()], "disk", &parts);
+        assert_eq!(list, ["cpu@*", "disk#a@0,0", "disk#b@0,0"]);
+        assert_eq!(switched(list, "disk#a", "0,0", true, &monitors), ["cpu@*", "disk#b@0,0"]);
+        assert_eq!(spread(vec!["disk#a@*".into()], "disk", &parts), ["disk#a@*"]);
     }
 
     #[test]

@@ -23,6 +23,7 @@ CPU temperature = CPU 온도
 RAM = RAM
 GPU = GPU
 GPU temperature = GPU 온도
+Disk temperature = 디스크 온도
 Network = 네트워크
 Never = 안 함
 Components = 구성 요소
