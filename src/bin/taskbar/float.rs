@@ -533,7 +533,7 @@ pub(super) fn command(a: &mut App, text: &str) {
                 }
                 for strip in on {
                     a.set_look(strip, Some(&device), |l| {
-                        if show { l.hidden.remove(&device) } else { l.hidden.insert(device.clone()) };
+                        if show { Rc::make_mut(&mut l.hidden).remove(&device) } else { Rc::make_mut(&mut l.hidden).insert(device.clone()) };
                     });
                 }
                 a.sync_sensor_strips();

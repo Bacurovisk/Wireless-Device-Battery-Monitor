@@ -35,6 +35,11 @@ fn sub(settings_key: &str, name: &str) -> String {
     format!(r"{settings_key}\{name}")
 }
 
+/// What is saved for `device_key` under `name`, as text.
+fn saved(settings_key: &str, name: &str, device_key: &str) -> Option<String> {
+    util::reg_get_any(&sub(settings_key, name), device_key)
+}
+
 /// Which themes the dashboard takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Appearance {
@@ -117,8 +122,7 @@ pub fn set_dashboard_look(settings_key: &str, look: &DashboardLook) -> bool {
 
 /// Warning level for one device (the percentage at or below which it turns red).
 pub fn threshold(settings_key: &str, device_key: &str) -> i32 {
-    inst::open(HKCU, &sub(settings_key, "Thresholds"), false)
-        .and_then(|k| k.get(device_key))
+    saved(settings_key, "Thresholds", device_key)
         .and_then(|v| u32::from_str_radix(v.trim_start_matches("0x"), 16).ok())
         .map(|v| v as i32)
         .filter(|v| THRESHOLDS.contains(v))
@@ -241,8 +245,7 @@ pub fn set_name(settings_key: &str, device_key: &str, name: Option<&str>) -> boo
 }
 
 pub fn battery_alerts(settings_key: &str, device_key: &str) -> crate::alerts::Preferences {
-    if let Some(prefs) = inst::open(HKCU, &sub(settings_key, "BatteryAlerts"), false)
-        .and_then(|k| k.get(device_key))
+    if let Some(prefs) = saved(settings_key, "BatteryAlerts", device_key)
         .and_then(|value| crate::alerts::Preferences::decode(&value))
     {
         return prefs;
@@ -257,7 +260,7 @@ pub fn set_battery_alerts(settings_key: &str, device_key: &str, prefs: crate::al
 // ---- "Red icon at the warning level" ----------------------------------------------------------
 
 pub fn red_icon(settings_key: &str, device_key: &str) -> bool {
-    inst::open(HKCU, &sub(settings_key, "RedIcon"), false).and_then(|k| k.get(device_key)).is_some_and(|v| v != "0x00000000")
+    saved(settings_key, "RedIcon", device_key).is_some_and(|v| v != "0x00000000")
 }
 
 pub fn set_red_icon(settings_key: &str, device_key: &str, on: bool) -> bool {
@@ -352,7 +355,7 @@ impl CardOpen {
 }
 
 fn dword(settings_key: &str, name: &str, device_key: &str) -> Option<u32> {
-    let v = inst::open(HKCU, &sub(settings_key, name), false).and_then(|k| k.get(device_key))?;
+    let v = saved(settings_key, name, device_key)?;
     u32::from_str_radix(v.trim_start_matches("0x"), 16).ok()
 }
 
@@ -532,8 +535,7 @@ fn decode_color(v: u32) -> IconColor {
 }
 
 pub fn icon_color(settings_key: &str, device_key: &str) -> IconColor {
-    inst::open(HKCU, &sub(settings_key, "IconColor"), false)
-        .and_then(|k| k.get(device_key))
+    saved(settings_key, "IconColor", device_key)
         .and_then(|v| u32::from_str_radix(v.trim_start_matches("0x"), 16).ok())
         .map(decode_color)
         .unwrap_or(IconColor::Taskbar)
@@ -789,8 +791,7 @@ impl NewDeviceDefaults {
 
 /// Path of the user's own icon (ICO, PNG, ...) for a device, if one was chosen (#476).
 pub fn icon_file(settings_key: &str, device_key: &str) -> Option<String> {
-    inst::open(HKCU, &sub(settings_key, "IconFile"), false)
-        .and_then(|k| k.get(device_key))
+    saved(settings_key, "IconFile", device_key)
         .map(|v| v.trim().to_string())
         .filter(|v| !v.is_empty())
 }
@@ -808,8 +809,7 @@ pub fn clear_icon_file(settings_key: &str, device_key: &str) -> bool {
 
 /// Picture behind the card of a device (the hover card), if the user chose one.
 pub fn card_bg_file(settings_key: &str, device_key: &str) -> Option<String> {
-    inst::open(HKCU, &sub(settings_key, "CardBgFile"), false)
-        .and_then(|k| k.get(device_key))
+    saved(settings_key, "CardBgFile", device_key)
         .map(|v| v.trim().to_string())
         .filter(|v| !v.is_empty())
 }
@@ -1121,7 +1121,7 @@ pub fn mark_separated(settings_key: &str, keys: &[String]) {
 }
 
 pub fn was_separated(settings_key: &str, key: &str) -> bool {
-    inst::open(HKCU, &sub(settings_key, "Separated"), false).and_then(|k| k.get(key)).as_deref() == Some("1")
+    saved(settings_key, "Separated", key).as_deref() == Some("1")
 }
 
 pub fn clear_separated(settings_key: &str, key: &str) {

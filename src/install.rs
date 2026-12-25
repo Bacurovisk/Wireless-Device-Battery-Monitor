@@ -301,15 +301,15 @@ impl Key {
     pub fn set_string(&self, name: &str, value: &str) -> bool {
         let w = crate::util::wide(value);
         let bytes = unsafe { std::slice::from_raw_parts(w.as_ptr() as *const u8, w.len() * 2) };
-        unsafe { RegSetValueExW(self.0, &HSTRING::from(name), None, REG_SZ, Some(bytes)) == ERROR_SUCCESS }
+        written(unsafe { RegSetValueExW(self.0, &HSTRING::from(name), None, REG_SZ, Some(bytes)) == ERROR_SUCCESS })
     }
 
     pub fn set_dword(&self, name: &str, value: u32) -> bool {
-        unsafe { RegSetValueExW(self.0, &HSTRING::from(name), None, REG_DWORD, Some(&value.to_le_bytes())) == ERROR_SUCCESS }
+        written(unsafe { RegSetValueExW(self.0, &HSTRING::from(name), None, REG_DWORD, Some(&value.to_le_bytes())) == ERROR_SUCCESS })
     }
 
     pub fn delete_value(&self, name: &str) -> bool {
-        unsafe { RegDeleteValueW(self.0, &HSTRING::from(name)) == ERROR_SUCCESS }
+        written(unsafe { RegDeleteValueW(self.0, &HSTRING::from(name)) == ERROR_SUCCESS })
     }
 
     /// Copies a value from `src` to `name` here, keeping its registry type and raw bytes.
@@ -323,9 +323,15 @@ impl Key {
             }
             let mut data = vec![0u8; len as usize];
             let q = RegQueryValueExW(src.0, &HSTRING::from(from), None, Some(&mut ty), Some(data.as_mut_ptr()), Some(&mut len));
-            q == ERROR_SUCCESS && RegSetValueExW(self.0, &HSTRING::from(name), None, ty, Some(&data[..len as usize])) == ERROR_SUCCESS
+            q == ERROR_SUCCESS && written(RegSetValueExW(self.0, &HSTRING::from(name), None, ty, Some(&data[..len as usize])) == ERROR_SUCCESS)
         }
     }
+}
+
+/// The settings in memory go with every write (util::forget_kept).
+fn written(done: bool) -> bool {
+    crate::util::forget_kept();
+    done
 }
 
 pub fn delete_tree(hive: HKEY, path: &str) -> bool {
@@ -335,7 +341,9 @@ pub fn delete_tree(hive: HKEY, path: &str) -> bool {
 /// Returns false when the key was already absent, preserving I/O errors for the uninstaller.
 pub fn delete_tree_if_present(hive: HKEY, path: &str) -> std::io::Result<bool> {
     use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND};
-    match unsafe { RegDeleteTreeW(hive, &HSTRING::from(path)) } {
+    let done = unsafe { RegDeleteTreeW(hive, &HSTRING::from(path)) };
+    crate::util::forget_kept();
+    match done {
         ERROR_SUCCESS => Ok(true),
         ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND => Ok(false),
         err => Err(std::io::Error::from_raw_os_error(err.0 as i32)),

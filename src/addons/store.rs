@@ -22,10 +22,32 @@ pub fn line(key: &str, value: &str) -> Option<String> {
     (!key.is_empty() && !key.contains(['=', '\n', '\r', ' ']) && !value.contains(['\n', '\r'])).then(|| format!("set {key} {value}"))
 }
 
-/// One add-on's file as it was read: its time, when that was last looked at, and what is in it.
-type Kept = (String, Option<SystemTime>, Option<Instant>, HashMap<String, String>);
+/// One add-on's file as it was read: its time, when that was last looked at, what is in it, and `changes` then.
+type Kept = (String, Option<SystemTime>, Option<Instant>, HashMap<String, String>, Option<u64>);
 /// Read again when the file changes, not at every look.
 static CACHE: Mutex<Vec<Kept>> = Mutex::new(Vec::new());
+/// How many times something has changed in the add-ons' folder, as Windows says. None: it does not say.
+fn changes() -> Option<u64> {
+    use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
+    use windows::Win32::Storage::FileSystem::{FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE, FindFirstChangeNotificationW, FindNextChangeNotification};
+    // The handle (0: no watch yet) and the count.
+    static WATCH: Mutex<(isize, u64)> = Mutex::new((0, 0));
+    let mut w = WATCH.lock().unwrap_or_else(|e| e.into_inner());
+    unsafe {
+        if w.0 == 0 {
+            let what = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE;
+            w.0 = FindFirstChangeNotificationW(&windows::core::HSTRING::from(super::dir().as_os_str()), true, what).ok()?.0 as isize;
+            w.1 += 1;
+        }
+        let handle = HANDLE(w.0 as *mut _);
+        if windows::Win32::System::Threading::WaitForSingleObject(handle, 0) == WAIT_OBJECT_0 {
+            w.1 += 1;
+            FindNextChangeNotification(handle).ok()?;
+        }
+    }
+    Some(w.1)
+}
+
 /// Asking Windows for the file's time opens the file, and one redraw asks for dozens of settings.
 const LOOK: std::time::Duration = std::time::Duration::from_millis(150);
 /// Asked of the add-on and not in its file yet: shown already, until the file says so (or ten
@@ -37,12 +59,14 @@ fn from_file(id: &str, key: &str) -> Option<String> {
     let at = match all.iter().position(|c| c.0 == id) {
         Some(i) => i,
         None => {
-            all.push((id.to_owned(), None, None, HashMap::new()));
+            all.push((id.to_owned(), None, None, HashMap::new(), None));
             all.len() - 1
         }
     };
     let kept = &mut all[at];
-    if kept.2.is_none_or(|t| t.elapsed() >= LOOK) {
+    let now = changes();
+    if kept.2.is_none_or(|t| t.elapsed() >= LOOK) && (now.is_none() || kept.4 != now) {
+        kept.4 = now;
         let changed = std::fs::metadata(file(id)).and_then(|m| m.modified()).ok();
         if kept.1 != changed || changed.is_none() {
             kept.3 = std::fs::read_to_string(file(id)).map(|t| parse(&t)).unwrap_or_default();
@@ -149,6 +173,20 @@ mod tests {
         let got = [get("test-asked", "x"), get("test-asked", "x")];
         std::fs::remove_dir_all(folder.parent().unwrap()).unwrap();
         assert_eq!(got, [Some("2".to_owned()), Some("2".to_owned())]);
+    }
+
+    #[test]
+    fn a_change_of_the_file_is_seen() {
+        let own = file("test-changes");
+        std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+        let mut got = Vec::new();
+        for v in ["1", "22", "333"] {
+            std::fs::write(&own, format!("x={v}\n")).unwrap();
+            std::thread::sleep(LOOK + std::time::Duration::from_millis(20));
+            got.push(get("test-changes", "x").unwrap());
+        }
+        std::fs::remove_dir_all(own.parent().unwrap()).unwrap();
+        assert_eq!(got, ["1", "22", "333"]);
     }
 
     #[test]

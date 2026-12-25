@@ -3246,6 +3246,9 @@ fn set_key_prop(hwnd: HWND, key: &str) {
 }
 
 extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if matches!(msg, WM_COPYDATA | WM_DASH_RELOAD | WM_SETTINGCHANGE) {
+        crate::util::forget_kept(); // the taskbar may have just written them
+    }
     unsafe {
         match msg {
             WM_PAINT => {

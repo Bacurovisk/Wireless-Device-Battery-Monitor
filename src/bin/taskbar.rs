@@ -1011,7 +1011,10 @@ struct App {
     /// The sensors' widgets, one per taskbar that shows them: (taskbar, popup).
     sensor_strips: Vec<(HWND, HWND)>,
     /// Their places (registry key -> layout), read once.
-    sensor_lays: RefCell<HashMap<String, Layout>>,
+    sensor_lays: RefCell<HashMap<Rc<str>, Layout>>,
+    /// `sensor_strip_key` of each strip, and the mirroring and main taskbar it is for. The placement asks for
+    /// every one of them for every widget; made anew each second.
+    strip_keys: RefCell<(bool, isize, HashMap<isize, Rc<str>>)>,
     /// The places of the devices that are away, per taskbar, and when they were read (`ghost_free_xs`).
     ghosts: RefCell<HashMap<isize, (Instant, Vec<i32>)>>,
     /// The device each of the other `sensor_strips` shows ("Each device as its own widget").
@@ -1038,7 +1041,7 @@ struct App {
     /// The taskbar a widget is being moved on: the places there are its own until it is let go.
     moving_on: Option<HWND>,
     /// Devices no shown widget has: left out of the strip's list altogether.
-    pool_hidden: HashSet<String>,
+    pool_hidden: Rc<HashSet<String>>,
     app_icon: Option<HICON>,
     compact: bool,
     /// Version the setup just updated from (shown once in "Update finished").
@@ -1078,7 +1081,7 @@ struct App {
     /// Hours to keep the last known battery level of a sleeping/disconnected device (0 = driver default).
     keep_hours: u32,
     /// Keys of the devices with "Show on the taskbar" turned off.
-    hidden: HashSet<String>,
+    hidden: Rc<HashSet<String>>,
     /// Notification latch and the devices waiting for the shared tray notification icon.
     low_battery: alerts::Notifications,
     low_queue: VecDeque<String>,
@@ -1097,7 +1100,7 @@ struct App {
     /// Registered message: a device was renamed.
     names_msg: u32,
     /// Device order chosen by the user (dragged on the strip, or "Move left / right").
-    saved_order: Vec<String>,
+    saved_order: Rc<Vec<String>>,
     /// Key of the device being dragged along the strip (left button held).
     drag: Option<String>,
     /// While dragging: the mouse along the strip, and where in the device it was grabbed.
@@ -1175,7 +1178,7 @@ struct Layout {
     /// The sensors' widget, dropped next to the devices' one (DOCK_*): it moves along with it.
     dock: u32,
     /// Saved device order.
-    order: Vec<String>,
+    order: Rc<Vec<String>>,
     /// Its own look, used with "Mirror other widgets" off.
     look: Look,
 }
@@ -1197,7 +1200,7 @@ struct Look {
     values_off: bool,
     ring_values: bool,
     /// Devices and sensors with "Show on the taskbar" turned off.
-    hidden: HashSet<String>,
+    hidden: Rc<HashSet<String>>,
 }
 
 /// The registry names of a look's switches.
@@ -1230,7 +1233,7 @@ impl Look {
         [self.ring, self.compact, self.background, self.badges, self.charge_anim, self.level_colors, self.percent_off, self.ring_percent, self.show_bar, self.values_off, self.ring_values]
     }
 
-    fn from_switches([ring, compact, background, badges, charge_anim, level_colors, percent_off, ring_percent, show_bar, values_off, ring_values]: [bool; 11], hidden: HashSet<String>) -> Look {
+    fn from_switches([ring, compact, background, badges, charge_anim, level_colors, percent_off, ring_percent, show_bar, values_off, ring_values]: [bool; 11], hidden: Rc<HashSet<String>>) -> Look {
         Look { ring, compact, background, badges, charge_anim, level_colors, percent_off, ring_percent, show_bar, values_off, ring_values, hidden }
     }
 }
@@ -1242,9 +1245,9 @@ fn load_look(key: &str, base: &Look) -> Look {
     let mut hidden = base.hidden.clone();
     for (device, hide) in settings::hidden_overrides(key) {
         if hide {
-            hidden.insert(device);
+            Rc::make_mut(&mut hidden).insert(device);
         } else {
-            hidden.remove(&device);
+            Rc::make_mut(&mut hidden).remove(&device);
         }
     }
     Look::from_switches(switches, hidden)
@@ -1298,7 +1301,7 @@ fn load_layout_at(key: &str, base: &Look) -> Option<Layout> {
         offset_y: place_value(key, "TaskbarOffsetY").unwrap_or(0) as i32,
         free_x: place_value(key, "WidgetFreeX").unwrap_or(0) as i32,
         dock: place_value(key, "WidgetDock").unwrap_or(0),
-        order: settings::order(key),
+        order: settings::order(key).into(),
         look: load_look(key, base),
     })
 }
@@ -2951,7 +2954,7 @@ impl App {
         for (_, strip) in self.mirrors.clone() {
             let own = if self.own_layout(strip) { self.layout_of(strip).look.hidden } else { self.hidden.clone() };
             hidden = Some(match hidden {
-                Some(h) => h.intersection(&own).cloned().collect(),
+                Some(h) => Rc::new(h.intersection(&own).cloned().collect()),
                 None => own,
             });
         }
@@ -3366,6 +3369,7 @@ impl App {
                 }
             }
         }
+        self.strip_keys.get_mut().2.clear();
         if added {
             self.paint_sensors();
         }
@@ -3386,6 +3390,7 @@ impl App {
         self.mirror_in.retain(|(h, _, _)| *h != strip);
         self.glides.borrow_mut().retain(|g| g.strip != strip);
         self.views.remove(&(strip.0 as isize));
+        self.strip_keys.get_mut().2.clear();
         self.sensor_kinds.remove(&(strip.0 as isize));
         self.device_strips.remove(&(strip.0 as isize));
         self.squeezed.borrow_mut().remove(&(strip.0 as isize));
@@ -4629,11 +4634,11 @@ impl App {
     /// Place and order of the sensors' widget on `bar` (next to the clock until moved).
     fn sensor_layout(&self, bar: HWND) -> Layout {
         let key = self.sensor_key(bar);
-        if let Some(lay) = self.sensor_lays.borrow().get(&key) {
+        if let Some(lay) = self.sensor_lays.borrow().get(key.as_str()) {
             return lay.clone();
         }
         let lay = load_layout_at(&key, &self.main_look()).unwrap_or_default();
-        self.sensor_lays.borrow_mut().insert(key, lay.clone());
+        self.sensor_lays.borrow_mut().insert(key.into(), lay.clone());
         lay
     }
 
@@ -4697,7 +4702,15 @@ impl App {
         list
     }
 
-    fn sensor_strip_key(&self, strip: HWND) -> String {
+    fn sensor_strip_key(&self, strip: HWND) -> Rc<str> {
+        let mut keys = self.strip_keys.borrow_mut();
+        if (keys.0, keys.1) != (self.mirroring, self.taskbar.0 as isize) {
+            *keys = (self.mirroring, self.taskbar.0 as isize, HashMap::new());
+        }
+        keys.2.entry(strip.0 as isize).or_insert_with(|| self.made_strip_key(strip).into()).clone()
+    }
+
+    fn made_strip_key(&self, strip: HWND) -> String {
         let name = self.sensor_kinds.get(&(strip.0 as isize)).copied().unwrap_or_default();
         let name = self.device_strips.get(&(strip.0 as isize)).map_or_else(|| name.to_string(), |k| format!("dev-{}", k.replace('\\', "_")));
         format!("{}\\{name}", self.sensor_key(self.bar_of(strip)))
@@ -8610,7 +8623,7 @@ impl App {
         });
         let new: Vec<String> = connected.iter().filter(|s| !self.saved_order.contains(&s.key)).map(|s| s.key.clone()).collect();
         if !new.is_empty() {
-            self.saved_order = settings::with_new_first(&self.saved_order, &new);
+            self.saved_order = settings::with_new_first(&self.saved_order, &new).into();
             settings::set_order(SETTINGS_KEY, &self.saved_order);
             dbg_log(&format!("new devices placed first: {new:?}"));
         }
@@ -8646,10 +8659,10 @@ impl App {
                     self.vibrations.forget(k);
                 }
                 self.history.mark_dirty();
-                self.saved_order = settings::order(SETTINGS_KEY);
+                self.saved_order = settings::order(SETTINGS_KEY).into();
                 self.names = settings::names(SETTINGS_KEY);
                 self.merged = settings::merged_targets(SETTINGS_KEY);
-                self.hidden = settings::hidden(SETTINGS_KEY);
+                self.hidden = settings::hidden(SETTINGS_KEY).into();
             }
         }
     }
@@ -8789,7 +8802,7 @@ impl App {
         if !settings::set_order(SETTINGS_KEY, &order) {
             return false;
         }
-        self.saved_order = order;
+        self.saved_order = order.into();
         settings::apply_order(&mut self.order, &self.saved_order);
         self.reordered = true;
         self.card_cache.clear();
@@ -8802,7 +8815,7 @@ impl App {
     fn move_device(&mut self, a: &str, b: &str) {
         if self.is_sensor(self.drag_on) {
             let keys: Vec<String> = self.sensor_list_of(self.drag_on).into_iter().map(|s| s.key).collect();
-            let order = settings::moved(&keys, &self.layout_of(self.drag_on).order, a, b);
+            let order = settings::moved(&keys, &self.layout_of(self.drag_on).order, a, b).into();
             self.change_layout(self.drag_on, true, |l| l.order = order);
             return;
         }
@@ -8810,11 +8823,11 @@ impl App {
             let mut cur = self.order.clone();
             let lay = self.layout_of(self.drag_on);
             settings::apply_order(&mut cur, &lay.order);
-            let order = settings::moved(&cur, &lay.order, a, b);
+            let order = settings::moved(&cur, &lay.order, a, b).into();
             self.change_layout(self.drag_on, true, |l| l.order = order);
             return;
         }
-        self.saved_order = settings::moved(&self.order, &self.saved_order, a, b);
+        self.saved_order = settings::moved(&self.order, &self.saved_order, a, b).into();
         settings::set_order(SETTINGS_KEY, &self.saved_order);
         settings::apply_order(&mut self.order, &self.saved_order);
         self.reordered = true;
@@ -9104,10 +9117,10 @@ impl App {
             self.low_battery.forget(k);
             self.vibrations.forget(k);
         }
-        self.saved_order = settings::order(SETTINGS_KEY);
+        self.saved_order = settings::order(SETTINGS_KEY).into();
         self.names = settings::names(SETTINGS_KEY);
         self.merged = settings::merged_targets(SETTINGS_KEY);
-        self.hidden = settings::hidden(SETTINGS_KEY);
+        self.hidden = settings::hidden(SETTINGS_KEY).into();
         // It does not come back: its widget leaves no gap.
         self.keeping_rows(|a| {
             a.paint();
@@ -12506,9 +12519,9 @@ fn device_action(
                 let hide = !a.look_for_bar(a.bar_of(strip)).hidden.contains(&d.key);
                 a.set_look(strip, Some(&d.key), |l| {
                     if hide {
-                        l.hidden.insert(d.key.clone());
+                        Rc::make_mut(&mut l.hidden).insert(d.key.clone());
                     } else {
-                        l.hidden.remove(&d.key);
+                        Rc::make_mut(&mut l.hidden).remove(&d.key);
                     }
                 });
             });
@@ -12840,8 +12853,8 @@ fn reload_after_merge() {
         a.known_saved.clear();
         a.merged = settings::merged_targets(SETTINGS_KEY);
         a.names = settings::names(SETTINGS_KEY);
-        a.hidden = settings::hidden(SETTINGS_KEY);
-        a.saved_order = settings::order(SETTINGS_KEY);
+        a.hidden = settings::hidden(SETTINGS_KEY).into();
+        a.saved_order = settings::order(SETTINGS_KEY).into();
         a.card_cache.clear();
         a.paint();
         a.send_to_dashboards();
@@ -14056,6 +14069,9 @@ extern "system" fn strip_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> L
 }
 
 extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if matches!(msg, WM_COPYDATA | WM_SETTINGCHANGE) {
+        batteryhub::util::forget_kept(); // the settings window may have just written them
+    }
     unsafe {
         match msg {
             WM_CREATE => {
@@ -14767,8 +14783,8 @@ fn main() {
             a.history = batteryhub::history::History::load(EDITION, SETTINGS_KEY);
             a.names = settings::names(SETTINGS_KEY);
             a.merged = settings::merged_targets(SETTINGS_KEY);
-            a.hidden = settings::hidden(SETTINGS_KEY);
-            a.saved_order = settings::order(SETTINGS_KEY);
+            a.hidden = settings::hidden(SETTINGS_KEY).into();
+            a.saved_order = settings::order(SETTINGS_KEY).into();
             a.names_msg = batteryhub::rename::names_changed_message();
             a.kept = settings::kept(SETTINGS_KEY);
             a.seed_kept();
@@ -15902,7 +15918,7 @@ mod tests {
     fn a_look_keeps_its_switches_in_order() {
         let look = Look { compact: true, level_colors: true, show_bar: true, ..Default::default() };
         assert_eq!(look.switches(), [false, true, false, false, false, true, false, false, true, false, false]);
-        assert_eq!(Look::from_switches(look.switches(), HashSet::new()), look);
+        assert_eq!(Look::from_switches(look.switches(), Rc::default()), look);
     }
 
     #[test]

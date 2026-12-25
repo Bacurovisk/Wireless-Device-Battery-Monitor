@@ -32,7 +32,7 @@ Fixes for what you reported after 3.0, new devices and what you asked for. Thank
 - **ROG Strix Scope RX TKL Wireless Deluxe** was never shown (#1275).
 - **AJAZZ AK966** and other keyboards on the same receiver stayed "charging" after the cable was unplugged, by [Stormeni](https://github.com/Stormeni) (#451).
 - **HyperX Cloud Stinger Core Wireless** jumped between its level and 5 %.
-- **Logitech G435** (dongle `046D:0ADF`) is asked a second time when the first question gets no answer (#1368). Not confirmed yet.
+- **Logitech G435** (dongle `046D:0ADF`) is asked a second time when the first question gets no answer (#1368), and three more times a minute apart before it counts as switched off for 15 minutes. Not confirmed yet.
 - **HyperX Cloud III S Wireless** and its relatives show that they are charging when you put the cable in (#1316). Not confirmed yet.
 - **HyperX Pulsefire Haste 2 Mini:** the dongle of some units was never asked, as its battery channel has another number. Not confirmed yet.
 - **SCYROX V12M Ultra** was never shown: its receiver answers with another frame, found by [iDea-u](https://github.com/iDea-u) (#1045).
@@ -54,6 +54,7 @@ Fixes for what you reported after 3.0, new devices and what you asked for. Thank
 - **Disk temperature** in the *Components* add-on, for the same disks, off until you switch it on. Windows is asked for it, so it needs no driver and no administrator rights; a sleeping disk is left asleep.
 - **Temperatures say whose they are:** a large thermometer with the processor, the graphics card or the disk (with its number) cut into its corner, the same in every style, instead of an icon with a number in it.
 - **My taskbar** lists each disk, and any other widget an add-on has several of, in a row of its own, to switch and move by itself.
+- **Less work each second:** the settings are read once and kept in memory until Windows reports a change of them, and placing many widgets costs far less.
 - **Rings of the add-ons' widgets** (temperatures, ping) go round to a new value and over to red smoothly, like those of the batteries.
 - **Icon only** is now the icon alone for the add-ons' readings too.
 - **Show temperatures and percentages (add-ons only):** a switch of its own beside *Show battery percentage*. In rings and *Icon only* both start switched off.

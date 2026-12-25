@@ -215,6 +215,13 @@ struct AdfState {
     at: Option<Instant>,
     mv: Option<i32>,
     charge: ChargeEstimate,
+    /// Reads without an answer since the last one with it.
+    misses: u32,
+}
+
+/// The dongle misses some reads of a headset that is on: a few more a minute apart, before it is left alone.
+fn adf_interval(misses: u32) -> Duration {
+    if misses <= 3 { QUERY_EVERY } else { OFF_QUERY_EVERY }
 }
 
 static LAST_ADF: LazyLock<Mutex<AdfState>> = LazyLock::new(|| Mutex::new(AdfState::default()));
@@ -229,7 +236,7 @@ pub(crate) fn poll_adf(ctx: &mut PollContext) {
         *state = AdfState::default();
         return;
     }
-    let interval = if state.mv.is_some() { QUERY_EVERY } else { OFF_QUERY_EVERY };
+    let interval = adf_interval(state.misses);
     if !state.at.is_some_and(|at| at.elapsed() < interval) {
         let Some(mv) = colls.iter().find_map(read_mv) else {
             state.charge = ChargeEstimate::default();
@@ -238,6 +245,7 @@ pub(crate) fn poll_adf(ctx: &mut PollContext) {
         let at = Instant::now();
         state.at = Some(at);
         state.mv = mv;
+        state.misses = if mv.is_some() { 0 } else { state.misses + 1 };
         if let Some(mv) = mv {
             state.charge.observe(at, mv);
         } else {
@@ -588,6 +596,12 @@ pub(crate) fn poll_acb(ctx: &mut PollContext) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missed_answer_is_not_a_headset_switched_off() {
+        assert_eq!([0, 1, 3].map(adf_interval), [QUERY_EVERY; 3]);
+        assert_eq!(adf_interval(4), OFF_QUERY_EVERY);
+    }
 
     #[test]
     fn unconfirmed_entry_always_tries_to_restore_audio_with_bounded_retries() {

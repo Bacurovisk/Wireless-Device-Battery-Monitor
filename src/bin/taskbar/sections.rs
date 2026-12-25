@@ -274,12 +274,12 @@ impl App {
         let mut done: Vec<(String, Layout)> = Vec::new();
         for strip in strips(self, id) {
             let key = self.sensor_strip_key(strip);
-            match done.iter().find(|d| d.0 == key) {
+            match done.iter().find(|d| *d.0 == *key) {
                 Some((_, lay)) => self.note_layout(strip, true, |l| l.clone_from(lay)),
                 None => {
                     self.note_layout(strip, true, |l| {
                         f(l);
-                        done.push((key, l.clone()));
+                        done.push((key.to_string(), l.clone()));
                     });
                 }
             }
