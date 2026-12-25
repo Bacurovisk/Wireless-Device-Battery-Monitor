@@ -605,9 +605,9 @@ reading. The widgets without one are drawn by the program, as below.
   of its own in *My taskbar*. Give each of them an `item`. The switch in the settings is for all of them.
 - Widgets with the same icon, of one add-on or of several, get a number in it from BatteryHub.
 - `percent`: 0 to 100, drawn as a level. Or `text`: up to two lines; a line may start with an arrow.
-- `label`: cut into the corner of the icon, in place of that number: up to three letters (`"CPU"`), or a
-  longer one with a number (`"DISK 2"`), of which BatteryHub shows the icon of view 3, small, and the number.
-  The icon itself is then the one of view 4. `fill`: how far the ring goes round. The user switches
+- `label`: what the icon says beside the picture, in place of that number (`"CPU"`, `"DISK 2"`). An add-on
+  that draws its icons draws it into the one of view 4 (asked for again when the label changes); otherwise
+  BatteryHub cuts up to three letters into the corner of the icon. `fill`: how far the ring goes round. The user switches
   the values of all add-ons on and off for each style (off in rings until switched on). `hot`: in red.
 - In the style *Icon only* the icon stands alone, whatever the reading is; it is red when `hot`.
 - `room`: the widest texts there can be, so that the widget does not change its width all the time.
@@ -636,7 +636,7 @@ draw <key> <view> <h> <scale> <light> <room> <memory> <colours> <name>
 
 | part | meaning |
 |---|---|
-| `view` | 0 a row on the taskbar, 1 a card off the taskbar, 2 the hover card, 3 the icon, 4 the icon into which the widget's label is cut (only how opaque its pixels are counts for an icon) |
+| `view` | 0 a row on the taskbar, 1 a card off the taskbar, 2 the hover card, 3 the icon, 4 the icon with the widget's label drawn into it (only how opaque its pixels are counts for an icon) |
 | `h` | the height in pixels of a row or an icon; 0 for the cards, which are as high as they need to be |
 | `scale` | pixels for one at 100 %: 1.5 on a screen at 150 % |
 | `light` | 1 on a light taskbar: draw dark text |

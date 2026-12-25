@@ -281,7 +281,7 @@ pub(super) struct Row {
 
 /// What an add-on reads, for BatteryHub to show in the widgets' own style: a level (`percent`), or
 /// a `text` (two lines: a block; a line may start with an arrow). `fill`: how far its ring is
-/// round, `label`: what is cut into the corner of the icon. `room`: the widest texts there can be. `hot`: red.
+/// round, `label`: what the icon says beside the picture. `room`: the widest texts there can be. `hot`: red.
 #[derive(Clone, Default, PartialEq)]
 pub(super) struct Reading {
     pub percent: Option<i32>,
@@ -479,8 +479,8 @@ impl Last {
     }
 }
 
-/// The widget, the view and the height; when it was asked for.
-type Icons = HashMap<(Slot, u32, i32), (Option<Mask>, Instant)>;
+/// The widget, the view, the height and the label in it; when it was asked for.
+type Icons = HashMap<(Slot, u32, i32, String), (Option<Mask>, Instant)>;
 
 thread_local! {
     static ICONS: RefCell<Icons> = RefCell::new(HashMap::new());
@@ -497,9 +497,10 @@ pub(super) fn hover(d: &DeviceStatus, colors: &[u32], light: bool, scale: f32) -
     picture_of(slot_of(d), Ask { view: HOVER, h: 0, scale, light, room: 0 }, colors, &d.name)
 }
 
-/// The icon of the widget `key` as its add-on draws it, `n` px high; kept, as it never changes.
-pub(super) fn icon(key: Slot, view: u32, n: i32) -> Option<Mask> {
-    let at = (key, view, n);
+/// The icon of the widget `key` as its add-on draws it, `n` px high; kept, as it changes only
+/// with the `label` it has in it.
+pub(super) fn icon(key: Slot, view: u32, n: i32, label: &str) -> Option<Mask> {
+    let at = (key, view, n, label.to_string());
     // None: it has none, or did not answer yet. It is asked again later.
     if let Some(m) = ICONS.with_borrow(|i| i.get(&at).filter(|m| m.0.is_some() || m.1.elapsed().as_secs() < 5).map(|m| m.0.clone())) {
         return m;

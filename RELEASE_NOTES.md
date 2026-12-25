@@ -52,7 +52,7 @@ Fixes for what you reported after 3.0, new devices and what you asked for. Thank
 - **MCHOSE A7 Pro:** DPI levels on the card and in *Mouse*, from the measurements of [lilinng-163](https://github.com/lilinng-163) (#1267).
 - **Disk** in the *Components* add-on: how busy a disk is, off until you switch it on. It shows the disk Windows is on, and any other you pick under *Disks to show*, each as a widget of its own called e.g. *Disk (Lexar SSD NM620 1TB)* (#1307).
 - **Disk temperature** in the *Components* add-on, for the same disks, off until you switch it on. Windows is asked for it, so it needs no driver and no administrator rights; a sleeping disk is left asleep.
-- **Temperatures say whose they are:** a thermometer with *CPU*, *GPU* or a small disk with its number in the corner, the same in every style, instead of an icon with a number in it.
+- **Temperatures say whose they are:** a large thermometer with the processor, the graphics card or the disk (with its number) cut into its corner, the same in every style, instead of an icon with a number in it.
 - **My taskbar** lists each disk, and any other widget an add-on has several of, in a row of its own, to switch and move by itself.
 - **Rings of the add-ons' widgets** (temperatures, ping) go round to a new value and over to red smoothly, like those of the batteries.
 - **Icon only** is now the icon alone for the add-ons' readings too.
@@ -74,13 +74,14 @@ Fixes for what you reported after 3.0, new devices and what you asked for. Thank
 
 Read as their owners' captures or other open projects describe. Most were not tried on the device yet: please tell us whether the level is right.
 
-- **Headsets:** VGN Siren V2 (#1366), iKF-V11 Pro, V11 Pro 2.0, V11 Turbo and King G (#1039), XIBERIA K03S on `10D6:4801` (#1292), TAIDU THS326 (#1233), ZhuAudio ZG4 / DaiLing G3 (#516), Razer Nari Ultimate (#463), JBL Tour Pro 3 on the JBL Smart Tx.
-- **Mice:** VGN Dragonfly F1 V2 Pro+ (#1237), HECATE G3M Pro (#1079), MpandaMouse, EWEADN Z7 on its cable (#548), EWEADN G2 SE, GAMEBOOSTER GB-WM18W, OMW950 (#1232), AULA SC580 EVO, Fantech KANATA WG9RD (#496), FURYCUBE G11 and three more on the same receivers, Rapoo VT3 Max Master V2 (#1372) and 23 more Rapoo VT models, AJAZZ AJ179 and AJ159 on NearLink, RAWM Leviathan V4 and other RAWM mice on their cable, ZONE 51 Sage Pro.
+- **Headsets:** VGN Siren V2 (#1366), iKF-V11 Pro, V11 Pro 2.0, V11 Turbo and King G (#1039), XIBERIA K03S on `10D6:4801` (#1292), TAIDU THS326 (#1233), ZhuAudio ZG4 / DaiLing G3 (#516), Razer Nari Ultimate (#463), JBL Tour Pro 3 on the JBL Smart Tx, Razer BlackShark V3 X for Xbox (level only).
+- **Mice:** VGN Dragonfly F1 V2 Pro+ (#1237), HECATE G3M Pro (#1079), MpandaMouse, EWEADN Z7 on its cable (#548), EWEADN G2 SE, GAMEBOOSTER GB-WM18W, OMW950 (#1232), Attack Shark X2 Pro, AULA SC580 EVO, Fantech KANATA WG9RD (#496), FURYCUBE G11 and three more on the same receivers, Rapoo VT3 Max Master V2 (#1372) and 23 more Rapoo VT models, AJAZZ AJ179 and AJ159 on NearLink, RAWM Leviathan V4 and other RAWM mice on their cable, ZONE 51 Sage Pro.
 - **Keyboards:** VK87 Max V2 (#1035), CHERRY MX 2.0S (#1271), ILOVBEE B98 (#1205), DAREU keyboards on `260D:0037` (#1257), ASUS TX75 Analog by [2233329-cyber](https://github.com/2233329-cyber) (#1369), ROG Strix Morph 96 on its cable (#1284).
 - **More than 400 receivers and cables** from other open projects: ATK / VXE NearLink mice on their cables, HECATE mice and headsets, VGN mice on their cables, SCYROX, CROCIRIS, Delux, DAREU, Lenovo Legion, Darmoshark, Machenike and Thunderobot mice, ENDORFY, Ducky, KZZI and SONiX keyboards, XIBERIA headsets, 20 more Rapoo VT models and the Jabra Link 380. The whole list is in [DEVICES.md](DEVICES.md).
 - **Controllers:** BEITONG KP40B2 (#1227), Razer Wolverine V3 Pro in PC mode. It is asked only while you use it, so that it can go to sleep.
 - **Mice on the HS6209 receiver** `32C2:0018`, by [LinineTy](https://github.com/LinineTy) (#1364).
 - **VK M5 EVO** (#1361).
+- **Machenike L8 Pro** on its receiver `248A:FFE2` shows its level: 3.0 did not take its answer.
 - **ARDOR GAMING Fury V2** shows that it is charging on its cable (#1302).
 
 ### Changed

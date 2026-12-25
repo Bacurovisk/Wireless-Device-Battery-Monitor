@@ -88,6 +88,137 @@ pub fn icon(kind: Icon, n: i32) -> Vec<u8> {
     out
 }
 
+/// A temperature: a large thermometer with the icon of its part cut into the lower right of it, and
+/// above the part its number, when there are several. Drawn by hand on 16 x 16 pixels, as smooth
+/// shapes in the other sizes. `n` x `n` coverage values.
+pub fn warm(part: Icon, number: Option<usize>, n: i32) -> Vec<u8> {
+    const SUB: i32 = 4;
+    let number = number.filter(|d| (1..100).contains(d));
+    let mut out = Vec::with_capacity((n * n) as usize);
+    // A little more room than 16 pixels: still those, in the middle.
+    let by_hand = (16..20).contains(&n);
+    let line = (1.25 * 1.6 / n as f32).max(0.075);
+    for py in 0..n {
+        for px in 0..n {
+            if by_hand {
+                out.push(by_hand_at(part, number, px - (n - 16) / 2, py - (n - 16) / 2));
+                continue;
+            }
+            let mut hit = 0;
+            for sy in 0..SUB {
+                for sx in 0..SUB {
+                    let at = |p: i32, s: i32| (p as f32 + (s as f32 + 0.5) / SUB as f32) * 16.0 / n as f32;
+                    hit += warm_ink(part, number, at(px, sx), at(py, sy), line) as i32;
+                }
+            }
+            out.push((hit * 255 / (SUB * SUB)) as u8);
+        }
+    }
+    out
+}
+
+/// '#' is ink, '+' half of it.
+const TUBE: [&str; 16] = [
+    "..+##+..", "..#..#..", "..#..#..", "..#..#..", "..#..#..", "..####..", "..####..", "..####..", "..####..", ".######.", "########", "########", "########",
+    "########", ".######.", "..####..",
+];
+const CHIP: [&str; 9] = ["..#.#.#..", ".#######.", "##.....##", ".#.###.#.", "##.###.##", ".#.###.#.", "##.....##", ".#######.", "..#.#.#.."];
+const CARD: [&str; 7] = ["#.........", "##########", "#....###.#", "#....#.#.#", "#....###.#", "##########", "#.####...."];
+const DRIVE: [&str; 7] = ["..######..", ".#......#.", ".#......#.", "+########+", "#........#", "#....#.#.#", ".########."];
+/// 1 to 9, three pixels wide, five rows each.
+const DIGITS: [[&str; 5]; 10] = [
+    ["###", "#.#", "#.#", "#.#", "###"],
+    [".#.", "##.", ".#.", ".#.", "###"],
+    ["###", "..#", "###", "#..", "###"],
+    ["###", "..#", "###", "..#", "###"],
+    ["#.#", "#.#", "###", "..#", "..#"],
+    ["###", "#..", "###", "..#", "###"],
+    ["###", "#..", "###", "#.#", "###"],
+    ["###", "..#", "..#", ".#.", ".#."],
+    ["###", "#.#", "###", "#.#", "###"],
+    ["###", "#.#", "###", "..#", "###"],
+];
+/// Where the part stands from the left, and the number from the top.
+const PART_X: i32 = 5;
+const DIGIT_Y: i32 = 2;
+
+/// The digits of `number` (1 to 99), each with where it stands from the left.
+fn digits(number: Option<usize>) -> impl Iterator<Item = (&'static [&'static str; 5], i32)> {
+    let (one, two) = match number {
+        Some(n @ 1..=9) => (Some((n, 10)), None),
+        Some(n @ 10..=99) => (Some((n / 10, 8)), Some((n % 10, 12))),
+        _ => (None, None),
+    };
+    one.into_iter().chain(two).map(|(d, x)| (&DIGITS[d], x))
+}
+
+/// How much ink the number has at (x, y).
+fn digit(number: Option<usize>, x: i32, y: i32) -> u8 {
+    digits(number).map(|(d, left)| cell(d, x - left, y - DIGIT_Y)).max().unwrap_or(0)
+}
+
+/// How much ink `rows` have at (x, y).
+fn cell(rows: &[&str], x: i32, y: i32) -> u8 {
+    let at = |v: i32| usize::try_from(v).unwrap_or(usize::MAX);
+    match rows.get(at(y)).and_then(|r| r.as_bytes().get(at(x))) {
+        Some(b'#') => 255,
+        Some(b'+') => 130,
+        _ => 0,
+    }
+}
+
+/// Whether (x, y) is between the first and the last ink of its row.
+fn within(rows: &[&str], x: i32, y: i32) -> bool {
+    let Some(row) = usize::try_from(y).ok().and_then(|y| rows.get(y)) else { return false };
+    let ink = |c: char| c != '.';
+    matches!((row.find(ink), row.rfind(ink)), (Some(from), Some(to)) if (from as i32..=to as i32).contains(&x))
+}
+
+fn by_hand_at(part: Icon, number: Option<usize>, x: i32, y: i32) -> u8 {
+    // The wide ones end a pixel higher: their corner would touch a ring.
+    let (rows, bottom): (&[&str], i32) = match part {
+        Icon::Cpu => (&CHIP, 16),
+        Icon::Gpu => (&CARD, 15),
+        _ => (&DRIVE, 15),
+    };
+    let (px, py) = (x - PART_X, y - bottom + rows.len() as i32);
+    let ink = cell(rows, px, py).max(digit(number, x, y));
+    if ink > 0 {
+        return ink;
+    }
+    // One clear pixel around both.
+    if (-1..=1).any(|dy| (-1..=1).any(|dx| within(rows, px + dx, py + dy) || digit(number, x + dx, y + dy) > 0)) {
+        return 0;
+    }
+    let mark = number.is_none() && matches!((x, y), (7..=9, 1 | 5) | (7..=8, 3));
+    if mark { 255 } else { cell(&TUBE, x, y) }
+}
+
+/// The same as shapes; (x, y) in sixteenths of the icon.
+fn warm_ink(part: Icon, number: Option<usize>, x: f32, y: f32, line: f32) -> bool {
+    let inside = |(x0, y0, x1, y1): (f32, f32, f32, f32), more: f32| x >= x0 - more && x < x1 + more && y >= y0 - more && y < y1 + more;
+    // A little higher than by hand: the lid of the drive is not on whole pixels here.
+    let dy = DIGIT_Y as f32 - 1.0;
+    // Its top, and what it covers of the thermometer.
+    let (top, covers): (f32, &[(f32, f32, f32, f32)]) = match part {
+        Icon::Cpu => (6.2, &[(5.4, 6.6, 14.6, 15.8)]),
+        Icon::Gpu => (6.0, &[(5.2, 7.6, 14.8, 15.0)]),
+        _ => (6.0, &[(5.4, 10.8, 14.6, 15.0), (6.6, 7.2, 13.4, 10.8)]),
+    };
+    let left = PART_X as f32;
+    if digit(number, x.floor() as i32, y.floor() as i32 + 1) > 0 || ink(part, (x - left) / 10.0, (y - top) / 10.0, line) {
+        return true;
+    }
+    if covers.iter().any(|&c| inside(c, 0.9)) || digits(number).any(|(_, left)| inside((left as f32, dy, left as f32 + 3.0, dy + 5.0), 0.9)) {
+        return false;
+    }
+    let round = |cx: f32, cy: f32, r: f32| (x - cx).hypot(y - cy) < r;
+    let tube = round(4.0, 12.0, 4.0) || round(4.0, 2.0, 2.0) || inside((2.0, 2.0, 6.0, 12.0), 0.0);
+    let empty = round(4.0, 2.0, 0.95) || inside((3.05, 2.0, 4.95, 5.0), 0.0);
+    let marks = number.is_none() && [(1.0, 10.0), (3.0, 9.0), (5.0, 10.0)].iter().any(|&(y0, x1)| inside((7.0, y0, x1, y0 + 1.0), 0.0));
+    (tube && !empty) || marks
+}
+
 /// One arrow (down or up) in the style of the network icon: a thin shaft with a triangular head,
 /// `n` x `n` coverage values.
 pub fn arrow(up: bool, n: i32) -> Vec<u8> {
@@ -118,6 +249,29 @@ pub fn arrow(up: bool, n: i32) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_temperature_has_its_part_cut_into_the_thermometer() {
+        for n in [13, 16, 17, 20, 24, 32] {
+            let at = |icon: &[u8], x: i32, y: i32| icon[((y * n / 16) * n + x * n / 16) as usize];
+            let all: Vec<_> = [(Icon::Cpu, None), (Icon::Gpu, None), (Icon::Disk, None), (Icon::Disk, Some(1)), (Icon::Disk, Some(2))].map(|(part, number)| warm(part, number, n)).into();
+            for (i, icon) in all.iter().enumerate() {
+                assert_eq!(icon.len(), (n * n) as usize);
+                assert!(all[..i].iter().all(|other| other != icon), "{n} px, {i}");
+                // The bulb on the left is whole.
+                assert!(at(icon, 2, 12) > 200, "{n} px, {i}");
+            }
+        }
+        // Every number up to 99 is told apart; there is no 0 and no 100.
+        for n in [13, 16, 20, 24, 32] {
+            let all: std::collections::HashSet<_> = (0..=99).map(|d| warm(Icon::Disk, Some(d), n)).collect();
+            assert_eq!(all.len(), 100, "{n} px");
+        }
+        // Clear between the bulb and the part.
+        assert_eq!((3..6).map(|x| warm(Icon::Gpu, None, 16)[12 * 16 + x]).collect::<Vec<_>>(), [255, 0, 255]);
+        assert!([0, 100].iter().all(|&d| warm(Icon::Disk, Some(d), 16) == warm(Icon::Disk, None, 16)));
+        assert!(TUBE.iter().all(|r| r.len() == 8) && CHIP.iter().all(|r| r.len() == 9) && CARD.iter().chain(&DRIVE).all(|r| r.len() == 10));
+    }
 
     #[test]
     fn each_speed_arrow_has_its_head_on_its_own_end() {

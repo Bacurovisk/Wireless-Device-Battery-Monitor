@@ -16,7 +16,7 @@
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use crate::device::{DeviceKind, DeviceStatus, PollContext};
-use crate::hid::{HidColl, HidDev};
+use crate::hid::{self, HidColl, HidDev};
 use crate::util::sleep_ms;
 
 const VID: u16 = 0xB6A4;
@@ -37,7 +37,7 @@ const MICE: [Mouse; 12] = [
     mouse(0x36A4, 0x4000, "GAMEBOOSTER GB-WM18W", true, 0),
     mouse(0x36A4, 0x4001, "GAMEBOOSTER GB-WM18W", false, 0),
     mouse(0xB6A4, 0x4000, "OMW950", true, 0),
-    mouse(0xB6A4, 0x4001, "OMW950", false, 0), // #1232
+    mouse(0xB6A4, 0x4001, "OMW950", false, 0), // #1232; an Attack Shark X2 Pro has the id too
     mouse(0xB6A4, 0x40C1, "AULA SC580 EVO", false, 0),
     mouse(0xB6A4, 0x40A1, "Fantech KANATA WG9RD", false, 0),
     mouse(0xB6A4, 0x4091, "EWEADN G2 SE", false, 0),
@@ -85,7 +85,7 @@ fn poll_mice(ctx: &mut PollContext) {
             continue;
         }
         let colls = ctx.find(vid, pid, |c| c.page() == 0xFF01 && c.usage() == 0x0001 && c.feat_len() == LEN);
-        let Some((percent, charging)) = colls.iter().find_map(|c| read(c, m.selector, m.cable)) else { continue };
+        let Some((c, (percent, charging))) = colls.iter().find_map(|c| Some((c, read(c, m.selector, m.cable)?))) else { continue };
         let key = format!("sxs:{}", m.name);
         if ctx.out.iter().any(|o| o.key == key) {
             ctx.claim(vid, pid); // on the cable as well: listed once
@@ -93,7 +93,7 @@ fn poll_mice(ctx: &mut PollContext) {
         }
         let s = DeviceStatus {
             key,
-            name: m.name.into(),
+            name: if hid::product_string(c).to_ascii_uppercase().contains("X2PRO") { "Attack Shark X2 Pro" } else { m.name }.into(),
             kind: DeviceKind::Mouse,
             via: if m.cable { "USB cable" } else { "2.4 GHz receiver" }.into(),
             hw: Some((vid, pid)),

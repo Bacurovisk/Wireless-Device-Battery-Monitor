@@ -5,7 +5,7 @@ use std::ffi::c_void;
 use std::sync::Mutex;
 
 /// The widget as a row on the taskbar, as a card off it, as its hover card, as its icon (only its
-/// alpha counts), and as its icon where its label stands beside it.
+/// alpha counts), and as its icon with its label drawn into it.
 pub const ROW: u32 = 0;
 pub const CARD: u32 = 1;
 pub const HOVER: u32 = 2;

@@ -172,6 +172,12 @@ fn shown(all: &[(Drive, i32)], chosen: &str) -> Vec<(Drive, i32)> {
     out
 }
 
+/// Which disk it is, when there are more: its load's number, or its place among the warm ones.
+fn number(busy: &[(Drive, i32)], warm: &[(Drive, i32)], id: &str) -> Option<usize> {
+    let ids: Vec<&str> = busy.iter().chain(warm.iter().filter(|w| !busy.iter().any(|b| b.0.id == w.0.id))).map(|d| d.0.id.as_str()).collect();
+    ids.iter().position(|i| *i == id).filter(|_| ids.len() > 1).map(|i| i + 1)
+}
+
 /// The readings as BatteryHub takes them (docs/ADDONS.md, "Readings"). `joined`: a load and its
 /// temperature are one widget, the load's (#1367). `chosen`: the disks to show.
 fn readings(s: &Sample, joined: bool, chosen: &str) -> String {
@@ -197,9 +203,8 @@ fn readings(s: &Sample, joined: bool, chosen: &str) -> String {
             None => format!(r#"{of},"percent":{p}}}"#),
         });
     }
-    for (n, (d, c)) in warm.iter().enumerate().filter(|(_, w)| !joined || !busy.iter().any(|b| b.0.id == w.0.id)) {
-        // Which of them, when there are more.
-        let which = if warm.len() > 1 { format!(" {}", n + 1) } else { String::new() };
+    for (d, c) in warm.iter().filter(|w| !joined || !busy.iter().any(|b| b.0.id == w.0.id)) {
+        let which = number(&busy, &warm, &d.id).map(|n| format!(" {n}")).unwrap_or_default();
         all.push(format!(
             r#"{{"widget":"{DISK_TEMP}","item":"{}","name":"{} ({})","text":"{}","label":"DISK{which}","fill":{},"hot":{}}}"#,
             d.id, tr("Disk temperature"), d.name, degrees((*c).into()), c.clamp(&0, &100), hot(*c)
@@ -444,7 +449,11 @@ pub unsafe extern "C" fn bh_addon_draw(ask: *const Ask, ctx: *mut c_void, take: 
             draw::hand(ctx, take, &card.px, (card.w, card.h), 0, 0, &[], false)
         }
         3 | 4 if a.h > 0 && a.h <= 256 => {
-            let icon = icon::icon(icon_of(a.key(), a.view == 4), a.h);
+            let icon = match (a.key(), a.view) {
+                // A temperature with its part in it, and the number of its disk.
+                (key, 4) if icon_of(key, true) == Icon::Thermometer => icon::warm(icon_of(key, false), warm_number(key), a.h),
+                (key, view) => icon::icon(icon_of(key, view == 4), a.h),
+            };
             let px: Vec<u32> = icon.iter().map(|&a| a as u32 * 0x0101_0101).collect();
             draw::hand(ctx, take, &px, (a.h, a.h), 0, 0, &[], false)
         }
@@ -452,7 +461,15 @@ pub unsafe extern "C" fn bh_addon_draw(ask: *const Ask, ctx: *mut c_void, take: 
     }
 }
 
-/// `labelled`: "CPU" or "GPU" stands by it, so a temperature is a thermometer.
+/// Which of the shown disks the widget is of, when there are more (as in `readings`).
+fn warm_number(widget: &str) -> Option<usize> {
+    let id = widget.split_once('#')?.1;
+    let (seen, chosen) = (seen(), shared::setting(DISKS));
+    let now = &seen.as_ref()?.now;
+    number(&shown(&now.disks, &chosen), &shown(&now.disk_temps, &chosen), id)
+}
+
+/// `labelled`: it says whose it is in another way, so a temperature is a thermometer.
 fn icon_of(widget: &str, labelled: bool) -> Icon {
     match widget.split('#').next().unwrap_or(widget) {
         CPU_TEMP | GPU_TEMP | DISK_TEMP if labelled => Icon::Thermometer,
@@ -577,6 +594,11 @@ mod tests {
         let heat = |id: &str, which: &str, c: i32| format!(r#"{{"widget":"disk-temp","item":"{id}","name":"Disk temperature (Drive {id})","text":"{c} °C","label":"DISK{which}","fill":{c},"hot":false}}"#);
         assert_eq!(readings(&s, false, "b,a"), format!(r#"{{"readings":[{one},{two},{},{}]}}"#, heat("a", " 1", 46), heat("b", " 2", 39)));
         assert_eq!(readings(&s, false, "b"), format!(r#"{{"readings":[{two},{}]}}"#, heat("b", "", 39)));
+        // Many disks, some without a sensor: the temperature has the number of its disk's load.
+        let many: Vec<_> = (0..20).map(|n| (drive(&format!("{n:02}"), false), n)).collect();
+        let warm: Vec<_> = many.iter().filter(|d| d.1 % 2 == 1).cloned().collect();
+        assert_eq!(warm.iter().map(|d| number(&many, &warm, &d.0.id).unwrap()).collect::<Vec<_>>(), (1..=10).map(|n| n * 2).collect::<Vec<_>>());
+        assert_eq!((number(&[], &warm, "19"), number(&[], &warm[..1], "01")), (Some(10), None));
         assert_eq!(readings(&s, true, "b"), r#"{"readings":[{"widget":"disk","item":"b","name":"Disk (Drive b)","text":"2% 39 °C","fill":2,"hot":false}]}"#);
     }
 

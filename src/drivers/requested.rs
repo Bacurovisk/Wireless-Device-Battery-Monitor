@@ -372,9 +372,9 @@ fn darmoshark_v2(c: &HidColl) -> Option<Level> {
 }
 
 /// Telink receivers, feature 51 command 06, as Machenike's and Darmoshark's own drivers send it (see
-/// machenike.rs): the vendor id at 4, byte 10 = 1 on the receiver with bit 3 while the mouse is linked.
+/// machenike.rs): the vendor id at 4 (the L8 Pro: E1 FF, from its owner's capture), byte 10 = 1 on the receiver with bit 3 while the mouse is linked.
 fn telink_level(r: &[u8]) -> Option<Level> {
-    let ok = r.len() >= 13 && r[..3] == [0x51, 0x06, 0x01] && r[4..6] == [0x8A, 0x24] && matches!(r[10] & 0x0F, 0 | 8 | 9) && r[12] <= 1;
+    let ok = r.len() >= 13 && r[..3] == [0x51, 0x06, 0x01] && matches!(r[4..6], [0x8A, 0x24] | [0xE1, 0xFF]) && matches!(r[10] & 0x0F, 0 | 8 | 9) && r[12] <= 1;
     ok.then_some((level(r[11])?, r[12] == 1))
 }
 
@@ -550,6 +550,8 @@ mod tests {
         assert_eq!(yzw_battery(&frame(65, &[0, 1, 64, 0, 1])), Some((64, false)));
         let mut off = frame(21, &[0x51, 0x06, 1, 0, 0x8A, 0x24, 0xE1, 0xFF, 0, 0, 0x09, 70, 0]);
         assert_eq!(telink_level(&off), Some((70, false)));
+        // An L8 Pro's own answer (248A:FFE2), from its owner's capture.
+        assert_eq!(telink_level(&frame(21, &[0x51, 0x06, 1, 0, 0xE1, 0xFF, 0, 0, 0x0D, 1, 9, 0x63, 0])), Some((99, false)));
         off[10] = 0x01; // the receiver repeats the last level without the mouse
         assert_eq!(telink_level(&off), None);
         assert_eq!(yealink_level(&[0xC8, 0x39, 0x20, 0, 0x0A, 0, 0, 0, 2, 0, 0, 0, 0, 80, 1]), Some((80, true)));

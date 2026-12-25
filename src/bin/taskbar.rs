@@ -2258,54 +2258,30 @@ fn said_icon(d: &DeviceStatus, said: &addon_host::Said, alt: bool, font: HFONT, 
     let n = mask(&DeviceKind::Mouse.glyph().to_string(), font, light).h.max(8);
     let first = said.icon.map_or('\u{E8D6}', |i| i.0);
     let glyph = if alt { said.alt_icon.unwrap_or(first) } else { first };
-    drawn::icon(drawn::slot_of(d), if alt { drawn::BARE } else { drawn::ICON }, n).unwrap_or_else(|| mask(&glyph.to_string(), font, light))
+    drawn::icon(drawn::slot_of(d), if alt { drawn::BARE } else { drawn::ICON }, n, "").unwrap_or_else(|| mask(&glyph.to_string(), font, light))
 }
 
-/// The icon of an add-on's reading, as tall as the mouse glyph: the one it draws, else the one its
-/// manifest names. `view`: `drawn::BARE` where the reading's label stands beside it.
-fn reading_icon(d: &DeviceStatus, view: u32, font: HFONT, light: bool) -> Mask {
-    let n = mask(&DeviceKind::Mouse.glyph().to_string(), font, light).h.max(8);
+/// How tall the icons of the add-ons' readings are: as the mouse glyph.
+fn icon_height(font: HFONT, light: bool) -> i32 {
+    mask(&DeviceKind::Mouse.glyph().to_string(), font, light).h.max(8)
+}
+
+/// The icon of an add-on's reading: the one it draws, else the one its manifest names.
+fn reading_icon(d: &DeviceStatus, font: HFONT, light: bool) -> Mask {
     let slot = drawn::slot_of(d);
-    drawn::icon(slot, view, n).unwrap_or_else(|| mask(&drawn::glyph(slot).to_string(), font, light))
+    drawn::icon(slot, drawn::ICON, icon_height(font, light), "").unwrap_or_else(|| mask(&drawn::glyph(slot).to_string(), font, light))
 }
 
-/// The rows of `m` from the first with ink to the last.
-fn inked(m: &Mask) -> Mask {
-    let ink = |y: &i32| (0..m.w).any(|x| m.a[(y * m.w + x) as usize] > 60);
-    let (Some(top), Some(bottom)) = ((0..m.h).find(ink), (0..m.h).rev().find(ink)) else { return m.clone() };
-    Mask { w: m.w, h: bottom - top + 1, a: m.a[(top * m.w) as usize..((bottom + 1) * m.w) as usize].to_vec() }
-}
-
-/// The icon of a reading with its label cut into the lower right of it: up to three letters, or for a
-/// longer one ("DISK 2") the widget's own icon, small, with the label's number. `room`: the most width
-/// there is for both.
-fn labelled(d: &DeviceStatus, label: &str, font: HFONT, caption_font: HFONT, room: Option<i32>, light: bool) -> Mask {
-    let icon = reading_icon(d, drawn::BARE, font, light);
-    let text = |t: String| inked(&mask(&t, caption_font, light));
-    let own = if label.chars().count() > 3 { drawn::icon(drawn::slot_of(d), drawn::ICON, (icon.h * 5 / 8).max(6)).map(|i| inked(&i)) } else { None };
-    let mark = match own {
-        None => text(label.chars().take(3).collect()),
-        Some(own) => {
-            let number: String = label.chars().filter(char::is_ascii_digit).take(2).collect();
-            let n = if number.is_empty() { Mask { w: 0, h: 0, a: Vec::new() } } else { text(number) };
-            let (w, h) = (own.w + (n.w > 0) as i32 + n.w, own.h.max(n.h));
-            let blank = Mask { w, h, a: vec![0; (w * h) as usize] };
-            overlay_mask(&overlay_mask(&blank, &own, 0, h - own.h), &n, w - n.w, h - n.h)
-        }
-    };
-    // It takes the right half of the icon and what it needs beyond, so the left half stays whole.
-    let most = room.map_or(i32::MAX, |r| r - icon.w / 2);
-    let mark = if mark.w > most { scale_mask(&mark, most as f32 / mark.w as f32) } else { mark };
-    // Its foot on that of the icon, not a pixel lower.
-    let mark = stack_masks(&mark, &Mask { w: 0, h: 0, a: Vec::new() }, 1);
-    let w = icon.w.max(icon.w / 2 + mark.w);
-    let wide = Mask { w, h: icon.h, a: vec![0; (w * icon.h) as usize] };
-    captioned(&overlay_mask(&wide, &icon, 0, 0), &mark)
+/// The icon of a reading with a label, `n` px high: the add-on draws the label into it, else up to
+/// three letters are cut into the corner of its icon.
+fn labelled(d: &DeviceStatus, label: &str, n: i32, font: HFONT, caption_font: HFONT, light: bool) -> Mask {
+    drawn::icon(drawn::slot_of(d), drawn::BARE, n, label)
+        .unwrap_or_else(|| captioned(&reading_icon(d, font, light), &mask(&label.chars().take(3).collect::<String>(), caption_font, light)))
 }
 
 fn device_icon(d: &DeviceStatus, font: HFONT, light: bool) -> Mask {
     if d.is_system() {
-        return reading_icon(d, drawn::ICON, font, light);
+        return reading_icon(d, font, light);
     }
     if d.kind != DeviceKind::Earbuds {
         return mask(&d.kind.glyph().to_string(), font, light);
@@ -3121,10 +3097,10 @@ impl App {
             let slot = drawn::slot_of(d);
             let glyph = if d.is_system() { Some(drawn::glyph(slot)) } else { addon_host::device_said(&d.key).map(|s| s.icon.map_or(' ', |i| i.0)) };
             // Not one it draws whole, nor one with a picture of the user's.
-            // Nor one whose add-on writes under the icon what it is.
+            // Nor one whose add-on says in the icon what it is.
             let plain = !drawn::draws(slot) && self.dev_look(&d.key).icon.is_none() && drawn::reading(&d.key).is_none_or(|r| r.label.is_empty());
             let Some(glyph) = glyph.filter(|_| plain) else { continue };
-            icons.push((d.key.clone(), drawn::icon(slot, drawn::ICON, 16).map_or(Err(glyph), |m| Ok(m.a))));
+            icons.push((d.key.clone(), drawn::icon(slot, drawn::ICON, 16, "").map_or(Err(glyph), |m| Ok(m.a))));
         }
         for (key, _) in &icons {
             self.numbers.entry(key.clone()).or_default().1 = false;
@@ -3153,7 +3129,7 @@ impl App {
     /// The icon of `d` where there is no ring: with its label, or its number.
     fn icon_of(&mut self, d: &DeviceStatus, icons: HFONT, caption_font: HFONT, light: bool) -> Mask {
         match drawn::reading(&d.key).filter(|r| !r.label.is_empty()) {
-            Some(r) => labelled(d, &r.label, icons, caption_font, None, light),
+            Some(r) => labelled(d, &r.label, icon_height(icons, light), icons, caption_font, light),
             None => self.numbered(d, device_icon(d, icons, light), caption_font, light),
         }
     }
@@ -3794,7 +3770,7 @@ impl App {
                 let fill = ring_step(&mut self.rings, &d.key, fill as f32 / 100.0, now);
                 let hot = ring_step(&mut self.rings, &format!("{}/hot", d.key), r.hot as u8 as f32, now);
                 let color = mix_color(own, red, hot);
-                let icon = if r.label.is_empty() { self.numbered(d, reading_icon(d, drawn::ICON, ring_font, light), caption_font, light) } else { labelled(d, &r.label, ring_font, caption_font, Some(px(20.0)), light) };
+                let icon = if r.label.is_empty() { self.numbered(d, reading_icon(d, ring_font, light), caption_font, light) } else { labelled(d, &r.label, px(16.0), ring_font, caption_font, light) };
                 let (base, arc) = ring_masks_with(&icon, px(28.0), (2.5 * s).max(2.0), fill, 0.0, 1.0);
                 let mut p = Piece::new(Some(i), base, mix_color(icon_tint(false), icon_tint(true), hot), alpha, px(4.0));
                 p.second = Some((arc, color));
