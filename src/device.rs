@@ -772,6 +772,7 @@ pub fn poll_hardware(ids: &[(u16, u16)]) -> Vec<DeviceStatus> {
     drivers::coolermaster::poll(&mut ctx);
     drivers::msi::poll(&mut ctx);
     drivers::headsets_55::poll(&mut ctx);
+    drivers::misiom_aries::poll(&mut ctx);
     drivers::switch_pro::poll(&mut ctx);
     drivers::legion_go::poll(&mut ctx);
     drivers::pslink::poll(&mut ctx);
@@ -1053,6 +1054,7 @@ fn poll_with(colls: Vec<HidColl>) -> Vec<DeviceStatus> {
     drivers::coolermaster::poll(&mut ctx);
     drivers::msi::poll(&mut ctx);
     drivers::headsets_55::poll(&mut ctx);
+    drivers::misiom_aries::poll(&mut ctx);
     drivers::switch_pro::poll(&mut ctx);
     drivers::legion_go::poll(&mut ctx);
     drivers::pslink::poll(&mut ctx);
