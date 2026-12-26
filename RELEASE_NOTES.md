@@ -194,7 +194,7 @@ Many were not tried on hardware here. The full list with ids and notes is in the
 
 ### Fixed
 
-- **Logitech G522, PRO X 2 and A20 X could show a wrong level while G HUB was running** (for example 30 % instead of 60 %). Diagnosed and tested on a G522 by [golxs](https://github.com/golxs).
+- **Logitech G522, PRO X 2 and A20 X could show a wrong level while G HUB was running** (for example 30 % instead of 60 %). Diagnosed and tested on a G522 by golxs.
 - **ARDOR GAMING Fury V2** shows a level again when its battery frames change after charging (#792).
 - The shared receiver `3554:F53C` is now listed as "Wireless mouse".
 
@@ -209,7 +209,7 @@ Many were not tried on hardware here. The full list with ids and notes is in the
 - **More devices**, many of them not tried on hardware here. The full list with ids is in the README.
   - **Mice:** LAMZU Aurora 8K receiver ([fadeinflames](https://github.com/fadeinflames), #1103), AULA SC580 (also the ids of the EWEADN S9, #1077) and SC580SE (#1124), CHERRY XTRFY M50 Wireless (#1044), LEOBOG GM5 SE ([fadeinflames](https://github.com/fadeinflames), #1042), Rapoo VT9 Pro 4K (#11).
   - **Keyboards:** WOBKEY Rainy75 V2 (#1126), MADLIONS MAD G ([hrdcoreee](https://github.com/hrdcoreee), #1122), SteelSeries Apex Pro Mini Wireless on its cable (#146).
-  - **Controllers and headsets:** BIGBIG WON / Black Shark `413D:2104` ([2965972825a-dotcom](https://github.com/2965972825a-dotcom), #1109), GameSir G7 Pro 8K standard edition, Razer Barracuda 2.4.
+  - **Controllers and headsets:** BIGBIG WON / Black Shark `413D:2104` (2965972825a-dotcom, #1109), GameSir G7 Pro 8K standard edition, Razer Barracuda 2.4.
 - `batteryhub-json` says when each level was measured ([Denofix](https://github.com/Denofix), #1113).
 
 ### Fixed
