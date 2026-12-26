@@ -3,7 +3,6 @@
 Ping = Ping
 Ping of your servers, with a bar for every answer = Sunucularınızın pingi, her yanıt için bir çubukla
 Servers = Sunucular
-Servers... = Sunucular...
 On the taskbar = Görev çubuğunda
 The slowest = En yavaş olan
 Each server = Her sunucu
@@ -21,6 +20,4 @@ Name = Ad
 Average {level} · highest {max} = Ortalama {level} · en yüksek {max}
 Now = Şimdi
 Add a server = Sunucu ekle
-Remove = Kaldır
-Ping this server = Bu sunucuya ping at
 Up to 8 servers. One always stays on. = En fazla 8 sunucu. Biri her zaman açık kalır.

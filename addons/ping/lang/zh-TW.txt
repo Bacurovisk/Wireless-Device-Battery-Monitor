@@ -3,7 +3,6 @@
 Ping = Ping
 Ping of your servers, with a bar for every answer = 顯示伺服器的 Ping，每次回應對應一個直條
 Servers = 伺服器
-Servers... = 伺服器...
 On the taskbar = 在工作列上
 The slowest = 最慢的
 Each server = 每個伺服器
@@ -21,6 +20,4 @@ Name = 名稱
 Average {level} · highest {max} = 平均 {level} · 最高 {max}
 Now = 現在
 Add a server = 新增伺服器
-Remove = 移除
-Ping this server = Ping 此伺服器
 Up to 8 servers. One always stays on. = 最多 8 台伺服器。永遠有一台保持開啟。

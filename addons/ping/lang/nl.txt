@@ -3,7 +3,6 @@
 Ping = Ping
 Ping of your servers, with a bar for every answer = De ping van je servers, met een balkje voor elk antwoord
 Servers = Servers
-Servers... = Servers...
 On the taskbar = Op de taakbalk
 The slowest = De traagste
 Each server = Elke server
@@ -21,6 +20,4 @@ Name = Naam
 Average {level} · highest {max} = Gemiddeld {level} · hoogste {max}
 Now = Nu
 Add a server = Server toevoegen
-Remove = Verwijderen
-Ping this server = Deze server pingen
 Up to 8 servers. One always stays on. = Maximaal 8 servers. Eén blijft altijd aan.

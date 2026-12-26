@@ -3,7 +3,6 @@
 Ping = Ping
 Ping of your servers, with a bar for every answer = A szerverei pingje, minden válaszhoz egy sávval
 Servers = Szerverek
-Servers... = Szerverek...
 On the taskbar = A tálcán
 The slowest = A leglassabb
 Each server = Minden szerver
@@ -21,6 +20,4 @@ Name = Név
 Average {level} · highest {max} = Átlag {level} · legmagasabb {max}
 Now = Most
 Add a server = Kiszolgáló hozzáadása
-Remove = Eltávolítás
-Ping this server = Kiszolgáló pingelése
 Up to 8 servers. One always stays on. = Legfeljebb 8 kiszolgáló. Egy mindig bekapcsolva marad.

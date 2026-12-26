@@ -3,7 +3,6 @@
 Ping = Ping
 Ping of your servers, with a bar for every answer = Ping của các máy chủ, mỗi phản hồi một vạch
 Servers = Máy chủ
-Servers... = Máy chủ...
 On the taskbar = Trên thanh tác vụ
 The slowest = Chậm nhất
 Each server = Từng máy chủ
@@ -21,6 +20,4 @@ Name = Tên
 Average {level} · highest {max} = Trung bình {level} · cao nhất {max}
 Now = Bây giờ
 Add a server = Thêm máy chủ
-Remove = Xóa
-Ping this server = Ping máy chủ này
 Up to 8 servers. One always stays on. = Tối đa 8 máy chủ. Luôn có một máy chủ được bật.

@@ -3,7 +3,6 @@
 Ping = Пінг
 Ping of your servers, with a bar for every answer = Пінг ваших серверів: смужка на кожну відповідь
 Servers = Сервери
-Servers... = Сервери...
 On the taskbar = На панелі завдань
 The slowest = Найповільніший
 Each server = Кожен сервер
@@ -21,6 +20,4 @@ Name = Назва
 Average {level} · highest {max} = У середньому {level} · максимум {max}
 Now = Зараз
 Add a server = Додати сервер
-Remove = Вилучити
-Ping this server = Пінгувати цей сервер
 Up to 8 servers. One always stays on. = До 8 серверів. Один завжди лишається ввімкненим.

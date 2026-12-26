@@ -10,14 +10,13 @@ mod words;
 mod card;
 mod lang;
 mod ping;
-mod window;
 use draw::{Ask, Take};
 use ping::LOST;
 use shared::{Got, Host};
 use std::ffi::c_void;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use words::{n_, tr};
+use words::tr;
 
 /// How often the widget may change: the pace of the Components.
 const EVERY: Duration = Duration::from_secs(2);
@@ -60,32 +59,28 @@ pub unsafe extern "C" fn bh_addon_run(folder: *const u16, len: usize, ctx: *mut 
     // The first answers are there after a moment.
     let mut due = Instant::now() + Duration::from_millis(400);
     ping::follow();
-    if host.say(&format!(r#"{{"menu":[{{"command":"servers","name":"{}","glyph":"E70F"}}]}}"#, n_("Servers..."))) {
-        loop {
-            match host.wait(due.saturating_duration_since(Instant::now()).as_millis() as u32 + 1) {
-                Got::End => break,
-                Got::Command(c) if c == "servers" => window::open(),
-                Got::Command(_) => {}
-                // The time has come, or a setting was changed: that shows at once.
-                Got::Nothing => {
-                    ping::follow();
-                    let timed = due <= Instant::now();
-                    if timed {
-                        due = Instant::now() + EVERY;
-                    }
-                    let logs: Vec<Vec<i32>> = ping::servers().iter().map(|s| s.log()).collect();
-                    let line = reading(&logs, shared::flag("Each", false), slow(), shared::flag("Red", true));
-                    // A card that is open shows more than the reading: it is drawn again with every one.
-                    let open = timed && LOOKED.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|t| t.elapsed() < EVERY * 3);
-                    if (line != said || open) && !host.say(&line) {
-                        break;
-                    }
-                    said = line;
+    loop {
+        match host.wait(due.saturating_duration_since(Instant::now()).as_millis() as u32 + 1) {
+            Got::End => break,
+            Got::Command(_) => {}
+            // The time has come, or a setting was changed: that shows at once.
+            Got::Nothing => {
+                ping::follow();
+                let timed = due <= Instant::now();
+                if timed {
+                    due = Instant::now() + EVERY;
                 }
+                let logs: Vec<Vec<i32>> = ping::servers().iter().map(|s| s.log()).collect();
+                let line = reading(&logs, shared::flag("Each", false), slow(), shared::flag("Red", true));
+                // A card that is open shows more than the reading: it is drawn again with every one.
+                let open = timed && LOOKED.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|t| t.elapsed() < EVERY * 3);
+                if (line != said || open) && !host.say(&line) {
+                    break;
+                }
+                said = line;
             }
         }
     }
-    window::close();
     ping::end();
 }
 
@@ -118,7 +113,7 @@ const MANIFEST: &str = r#"{
  "name":"Ping","description":"Ping of your servers, with a bar for every answer","icon":"E9D9",
  "offers":{"settings":true,"shortcuts":false,"scroll":false,"show":true,"position":true,"lock":true,"hover":true,"click":false,"network":true},
  "settings":[
-  {"kind":"button","key":"servers","glyph":"E774","name":"Servers..."},
+  {"kind":"list","key":"Servers","glyph":"E774","name":"Servers","names":["Address","Name"],"auto":"Add a server","values":[1,8]},
   {"kind":"cycle","key":"Each","glyph":"E90E","name":"On the taskbar","values":[0,1],"names":["The slowest","Each server"],"default":0},
   {"kind":"cycle","key":"PingEvery","glyph":"E916","name":"Ping every","values":[1,2,5,10],"suffix":" s","default":1},
   {"kind":"cycle","key":"Slow","glyph":"E7BA","name":"Slow from","values":[30,50,80,100,150],"suffix":" ms","default":100},
@@ -171,7 +166,7 @@ mod tests {
             }
         }
         let known = |t: &str| english.iter().any(|p| p.0 == t);
-        for source in [MANIFEST, include_str!("lib.rs"), include_str!("card.rs"), include_str!("window.rs")] {
+        for source in [MANIFEST, include_str!("lib.rs"), include_str!("card.rs")] {
             for mark in ["tr(\"", "trf(\"", "n_(\"", "\"name\":\"", "\"description\":\"", "\"note\":\""] {
                 for part in source.split(mark).skip(1) {
                     let text = part.split('"').next().unwrap();
@@ -179,6 +174,6 @@ mod tests {
                 }
             }
         }
-        assert!(["The slowest", "Each server"].into_iter().all(known));
+        assert!(["The slowest", "Each server", "Address", "Name", "Add a server"].into_iter().all(known));
     }
 }

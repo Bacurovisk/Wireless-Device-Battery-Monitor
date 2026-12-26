@@ -195,6 +195,9 @@ fn list_of(id: &str, row: u32) -> Option<(String, Vec<addons::Pick>, Vec<String>
     if set.kind == "several" {
         return Some((tr(&set.name), addons::choices(id), several(id, &set.key)));
     }
+    if set.kind == "list" {
+        return Some((tr(&set.name), Vec::new(), Vec::new()));
+    }
     let now = addons::setting(id, &set.key, set.default);
     Some((tr(&set.name), values_of(&set)?, vec![now.to_string()]))
 }
@@ -202,6 +205,131 @@ fn list_of(id: &str, row: u32) -> Option<(String, Vec<addons::Pick>, Vec<String>
 /// The ids a `several` setting holds.
 fn several(id: &str, key: &str) -> Vec<String> {
     addons::store::text(id, key).split(',').filter(|c| !c.is_empty()).map(str::to_owned).collect()
+}
+
+/// A line of a `list` setting.
+#[derive(Clone, Debug, PartialEq)]
+struct Line {
+    texts: [String; 2],
+    on: bool,
+}
+
+/// "text<TAB>text" of each line, one after the other; `!` before one that is off.
+fn lines(kept: &str) -> Vec<Line> {
+    let parts: Vec<&str> = kept.split('\t').collect();
+    let line = |p: &[&str]| Line { texts: [p[0].trim_start_matches('!').to_owned(), p.get(1).copied().unwrap_or_default().to_owned()], on: !p[0].starts_with('!') };
+    parts.chunks(2).map(line).filter(|l| !l.texts[0].is_empty()).take(MOST_LINES).collect()
+}
+
+fn written(lines: &[Line]) -> String {
+    lines.iter().map(|l| format!("{}{}\t{}", if l.on { "" } else { "!" }, l.texts[0], l.texts[1])).collect::<Vec<_>>().join("\t")
+}
+
+/// `all` with `text` typed in a field of the line `n`, the one after the last being a new one. None: nothing changes.
+fn typed(mut all: Vec<Line>, n: usize, field: usize, text: &str) -> Option<Vec<Line>> {
+    let text = text.replace('\t', " ").trim().trim_start_matches('!').trim().to_owned();
+    if field == 0 && text.is_empty() {
+        return None;
+    }
+    if n == all.len() && field == 0 {
+        all.push(Line { texts: [text, String::new()], on: true });
+        return Some(all);
+    }
+    let now = &mut all.get_mut(n)?.texts[field];
+    (*now != text).then(|| *now = text)?;
+    Some(all)
+}
+
+/// How many lines have to stay on, and how many there can be.
+fn bounds(set: &addons::widget::Setting) -> (usize, usize) {
+    let at = |n: usize, d: usize| set.values.get(n).map_or(d, |&v| v as usize);
+    (at(0, 0), at(1, MOST_LINES).min(MOST_LINES))
+}
+
+/// The line `n` can be switched off or removed: enough others are on.
+fn may_go(all: &[Line], n: usize, least: usize) -> bool {
+    !all[n].on || all.iter().filter(|l| l.on).count() > least
+}
+
+/// The open `list` setting: its add-on and what the manifest says of it.
+fn open_list(row: u32) -> Option<(String, addons::widget::Setting)> {
+    let id = open_id()?;
+    let set = addons::widget::manifest(&id)?.settings.into_iter().nth(row.checked_sub(SETTING)? as usize).filter(|s| s.kind == "list")?;
+    Some((id, set))
+}
+
+/// A click on one of the lines.
+fn line_clicked(row: u32, at: u32) {
+    let Some((id, set)) = open_list(row) else { return };
+    let mut all = lines(&addons::store::text(&id, &set.key));
+    let (n, part) = (at as usize / 4, at % 4);
+    if part == 1 || part == 2 {
+        return edit_line(at);
+    }
+    if n >= all.len() || !may_go(&all, n, bounds(&set).0) {
+        return;
+    }
+    if part == 0 {
+        all[n].on = !all[n].on;
+    } else {
+        all.remove(n);
+    }
+    kept(addons::store::set(&id, &set.key, &written(&all)));
+}
+
+/// Opens the text at `at` (4 * line + 1 or 2) for typing.
+fn edit_line(at: u32) {
+    let Some((id, set)) = open_list(CHOOSING.load(Ordering::Relaxed)) else { return };
+    let all = lines(&addons::store::text(&id, &set.key));
+    let text = all.get(at as usize / 4).map(|l| l.texts[at as usize % 4 - 1].clone()).unwrap_or_default();
+    let Some(edit) = with(|d| d.line_edit(at, &text)).flatten() else { return };
+    // Not under the dashboard's lock: these send messages.
+    unsafe {
+        let _ = ShowWindow(edit, SW_SHOW);
+        let _ = SetFocus(Some(edit));
+        SendMessageW(edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
+    }
+}
+
+/// Ends the typing in a line; `save`: what was typed counts. Which text it was.
+pub(super) fn end_edit(save: bool) -> Option<u32> {
+    let (edit, at) = with(|d| d.line_editor.take()).flatten()?;
+    let mut buf = [0u16; 512];
+    let n = unsafe { GetWindowTextW(edit, &mut buf) }.max(0) as usize;
+    let _ = unsafe { DestroyWindow(edit) };
+    if save
+        && let Some((id, set)) = open_list(CHOOSING.load(Ordering::Relaxed))
+        && let Some(all) = typed(lines(&addons::store::text(&id, &set.key)), at as usize / 4, at as usize % 4 - 1, &String::from_utf16_lossy(&buf[..n]))
+    {
+        kept(addons::store::set(&id, &set.key, &written(&all)));
+    }
+    with(|d| d.invalidate());
+    Some(at)
+}
+
+pub(super) fn is_editor(edit: isize) -> bool {
+    with(|d| d.line_editor.is_some_and(|e| e.0.0 as isize == edit)).unwrap_or(false)
+}
+
+/// Enter keeps what was typed, Tab too and goes on to the other text of the line, Esc leaves it.
+pub(super) fn pre_translate(msg: &MSG) -> bool {
+    if msg.message != WM_KEYDOWN || !is_editor(msg.hwnd.0 as isize) {
+        return false;
+    }
+    let key = msg.wParam.0 as u16;
+    if ![VK_RETURN.0, VK_TAB.0, VK_ESCAPE.0].contains(&key) {
+        return false;
+    }
+    let at = end_edit(key != VK_ESCAPE.0);
+    if let Some(hwnd) = with(|d| d.hwnd) {
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        if let Some(at) = at.filter(|_| key == VK_TAB.0) {
+            // A new line has its second text only once it is drawn.
+            let _ = unsafe { UpdateWindow(hwnd) };
+            edit_line(at / 4 * 4 + 3 - at % 4);
+        }
+    }
+    true
 }
 
 /// `now` with `id` in it, or without it when it was; the last one stays.
@@ -350,6 +478,71 @@ impl Dash {
         }
     }
 
+    /// The lines of a `list` setting, and an empty one to add another.
+    fn draw_lines(&mut self, b: &mut Buffer, area: RECT, set: &addons::widget::Setting, all: &[Line]) {
+        let s = self.s;
+        let px = |v: f32| (v * s).round() as i32;
+        let t = self.theme;
+        let line = DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS;
+        let small = self.fonts.get(px(12.0), 400, Face::Text);
+        let text = self.fonts.get(px(14.0), 500, Face::Text);
+        let icons = self.fonts.get(px(15.0), 400, Face::Icons);
+        let (least, most) = bounds(set);
+        let (gap, side) = (px(6.0), px(44.0));
+        let field_w = area.right - area.left - px(60.0) - side - gap;
+        let fields = [(area.left + px(60.0), field_w * 11 / 20), (area.left + px(60.0) + field_w * 11 / 20 + gap, field_w - field_w * 11 / 20)];
+        for (name, (x, w)) in set.names.iter().zip(fields) {
+            b.text(&tr(name), small, t.dim, rect(x + px(10.0), area.top, w - px(10.0), px(18.0)), DT_LEFT | line);
+        }
+        let top = area.top + px(22.0);
+        // All there can be fit.
+        let h = ((area.bottom - top + gap) / most.max(1) as i32 - gap).clamp(px(30.0), px(44.0));
+        for n in 0..(all.len() + 1).min(most) {
+            let y = top + n as i32 * (h + gap);
+            let (at, now) = (LINE + 4 * n as u32, all.get(n));
+            b.card(area.left as f32, y as f32, (area.right - area.left) as f32, h as f32, 12.0 * s, t.card, t.stroke);
+            for (f, (x, w)) in fields.into_iter().enumerate().take(if now.is_some() { 2 } else { 1 }) {
+                let r = rect(x, y + px(4.0), w, h - px(8.0));
+                let id = at + 1 + f as u32;
+                b.rrect(r.left as f32, r.top as f32, w as f32, (h - px(8.0)) as f32, 8.0 * s, if self.hover == Some(id) { t.button_hover } else { t.deep }, 1.0);
+                let said = now.map(|l| l.texts[f].clone()).unwrap_or_default();
+                let empty = said.is_empty();
+                let said = if now.is_none() { tr(&set.auto) } else { said };
+                b.text(&said, text, if empty { t.dim } else if now.is_some_and(|l| l.on) { t.text } else { t.faint }, rect(x + px(10.0), r.top, w - px(20.0), h - px(8.0)), DT_LEFT | line);
+                self.hits.add(r, id);
+            }
+            let place = rect(area.left, y, px(60.0), h);
+            let Some(l) = now else {
+                b.text("\u{E710}", icons, t.dim, place, DT_CENTER | line);
+                continue;
+            };
+            let free = may_go(all, n, least);
+            let theme = if free { t } else { Theme { accent: t.faint, ..t } };
+            controls::switch(b, &theme, (area.left + px(12.0)) as f32, (y + (h - px(20.0)) / 2) as f32, 36.0 * s, 20.0 * s, l.on, free && self.hover == Some(at));
+            let bin = rect(area.right - side, y, side, h);
+            b.text("\u{E74D}", icons, if !free { t.faint } else if self.hover == Some(at + 3) { t.red } else { t.dim }, bin, DT_CENTER | line);
+            if free {
+                self.hits.add(place, at);
+                self.hits.add(bin, at + 3);
+            }
+        }
+    }
+
+    /// The field to type the text at `at` in, where that is drawn.
+    fn line_edit(&mut self, at: u32, text: &str) -> Option<HWND> {
+        let r = self.hits.rect_of(LINE + at)?;
+        let (inset, h) = (self.px(8.0), self.px(20.0));
+        let style = WS_CHILD | WINDOW_STYLE(ES_AUTOHSCROLL as u32);
+        let edit = unsafe { CreateWindowExW(WINDOW_EX_STYLE::default(), w!("EDIT"), &HSTRING::from(text), style, r.left + inset, (r.top + r.bottom - h) / 2, r.right - r.left - 2 * inset, h, Some(self.hwnd), None, None, None) }.ok()?;
+        let font = self.fonts.get(self.px(14.0), 500, Face::Text);
+        unsafe {
+            SendMessageW(edit, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(0)));
+            SendMessageW(edit, EM_LIMITTEXT, Some(WPARAM(if at % 4 == 1 { 250 } else { 40 })), None);
+        }
+        self.line_editor = Some((edit, at));
+        Some(edit)
+    }
+
     /// The settings of the add-on `id`: what its manifest lists, its shortcuts, what BatteryHub
     /// offers for every add-on (the taskbar program says those rows), its isolation and its log.
     fn draw_addon_page(&mut self, b: &mut Buffer, area: RECT, id: &str) {
@@ -381,7 +574,7 @@ impl Dash {
                         let now = several(id, &set.key);
                         Control::Value(addons::choices(id).into_iter().filter(|c| now.contains(&c.id)).map(|c| c.name).collect::<Vec<_>>().join(", "))
                     }
-                    "button" => Control::Open,
+                    "list" => Control::Value(lines(&addons::store::text(id, &set.key)).into_iter().filter(|l| l.on).map(|l| if l.texts[1].is_empty() { l.texts[0].clone() } else { l.texts[1].clone() }).collect::<Vec<_>>().join(", ")),
                     "cycle" => Control::Value(set.shown(addons::setting(id, &set.key, set.default))),
                     _ => Control::Value(key_name(addons::scroll_choice(id, &set.key, set.default))),
                 };
@@ -643,9 +836,12 @@ const LOG: u32 = 994_302;
 const TRANSLATE: u32 = 994_303;
 /// The versions of an add-on, the newest first.
 const VERSION: u32 = 994_400;
+/// The lines of a `list` setting, four ids each: its switch, its two texts and the button that removes it.
+const LINE: u32 = 994_600;
 const END: u32 = 995_000;
 // A click on a tab went to the choices once: the ranges must not overlap.
-const _: () = assert!(BIND < PICK && PICK < TABS && TABS < TAB_LEFT && TAB_LEFT < TAB_RIGHT && TAB_RIGHT < LOG && LOG < TRANSLATE && TRANSLATE < VERSION && VERSION < END);
+const _: () = assert!(BIND < PICK && PICK < TABS && TABS < TAB_LEFT && TAB_LEFT < TAB_RIGHT && TAB_RIGHT < LOG && LOG < TRANSLATE && TRANSLATE < VERSION && VERSION < LINE && LINE + 4 * MOST_LINES as u32 <= END);
+const MOST_LINES: usize = 40;
 const PASTE: u32 = 992_321;
 const ADD_LINK: u32 = 992_322;
 const ADD_FILE: u32 = 992_323;
@@ -803,6 +999,10 @@ pub(super) fn click(hwnd: HWND, id: u32) {
                 }
             }
         }
+        i if (LINE..END).contains(&i) => {
+            CHOOSING.store(choosing, Ordering::Relaxed);
+            line_clicked(choosing, i - LINE);
+        }
         TAB_LEFT => FIRST_TAB.store(FIRST_TAB.load(Ordering::Relaxed).saturating_sub(1), Ordering::Relaxed),
         TAB_RIGHT => FIRST_TAB.store(FIRST_TAB.load(Ordering::Relaxed) + 1, Ordering::Relaxed),
         LOG => {
@@ -872,8 +1072,7 @@ pub(super) fn click(hwnd: HWND, id: u32) {
             {
                 match set.kind.as_str() {
                     "toggle" => kept(addons::set_option(&id, &set.key, !addons::option(&id, &set.key, set.default != 0))),
-                    "cycle" | "wheel" | "several" => choose(i),
-                    "button" => kept(addons::store::press(&id, &set.key)),
+                    "cycle" | "wheel" | "several" | "list" => choose(i),
                     _ => {}
                 }
                 // What it changed can change where its widgets stand.
@@ -927,7 +1126,7 @@ pub(super) fn click(hwnd: HWND, id: u32) {
                 show_versions((i - OLDER) as usize);
             }
         }
-        i if (VERSION..END).contains(&i) => {
+        i if (VERSION..LINE).contains(&i) => {
             if let Some(o) = (versions_of as usize).checked_sub(1).and_then(|n| addons::OFFICIAL.get(n)) {
                 VERSIONS_OF.store(versions_of, Ordering::Relaxed);
                 match (i - VERSION).checked_sub(1) {
@@ -1129,6 +1328,9 @@ impl Dash {
                 self.hits.add(back, row);
                 b.text(&title, label, t.text, rect(back.right + px(12.0), y, inner.right - back.right, px(34.0)), DT_LEFT | line);
                 y += px(46.0);
+                if let Some((_, set)) = open_list(row) {
+                    return self.draw_lines(b, RECT { top: y, ..inner }, &set, &lines(&addons::store::text(&id, &set.key)));
+                }
                 // Two columns when one would not fit.
                 let item_h = px(44.0);
                 let cols = if list.len() as i32 * (item_h + px(6.0)) > inner.bottom - y { 2 } else { 1 };
@@ -1244,6 +1446,22 @@ impl Dash {
 #[cfg(test)]
 mod shortcut_tests {
     use super::*;
+
+    #[test]
+    fn the_lines_of_a_list_are_changed_one_at_a_time() {
+        let kept = "1.1.1.1\tCloudflare\t!9.9.9.9\tQuad9";
+        let all = lines(kept);
+        assert_eq!((all.len(), all[1].on, written(&all).as_str()), (2, false, kept));
+        assert!(lines("").is_empty());
+        // The last one that is on stays; the one that is off may go.
+        assert_eq!((may_go(&all, 0, 1), may_go(&all, 1, 1), may_go(&all, 0, 0)), (false, true, true));
+        let new = typed(all.clone(), 2, 0, " a\tb ").unwrap();
+        assert_eq!(new[2], Line { texts: ["a b".into(), String::new()], on: true });
+        // No text, or the same: nothing changes. A name can be emptied.
+        assert!(typed(all.clone(), 2, 0, " ").is_none() && typed(all.clone(), 0, 0, "").is_none() && typed(all.clone(), 0, 1, "Cloudflare").is_none());
+        assert!(typed(all.clone(), 2, 1, "a name without an address").is_none());
+        assert_eq!(typed(all, 0, 1, "").unwrap()[0].texts[1], "");
+    }
 
     #[test]
     fn the_row_of_tabs_goes_only_as_far_as_it_must() {

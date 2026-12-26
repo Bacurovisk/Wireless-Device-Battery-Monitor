@@ -3,7 +3,6 @@
 Ping = 핑
 Ping of your servers, with a bar for every answer = 서버의 핑을 응답마다 막대로 표시
 Servers = 서버
-Servers... = 서버...
 On the taskbar = 작업 표시줄에
 The slowest = 가장 느린 서버
 Each server = 각 서버
@@ -21,6 +20,4 @@ Name = 이름
 Average {level} · highest {max} = 평균 {level} · 최고 {max}
 Now = 지금
 Add a server = 서버 추가
-Remove = 제거
-Ping this server = 이 서버에 핑 보내기
 Up to 8 servers. One always stays on. = 서버는 최대 8개입니다. 하나는 항상 켜져 있습니다.

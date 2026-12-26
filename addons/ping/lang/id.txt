@@ -3,7 +3,6 @@
 Ping = Ping
 Ping of your servers, with a bar for every answer = Ping server Anda, dengan satu batang untuk setiap jawaban
 Servers = Server
-Servers... = Server...
 On the taskbar = Di bilah tugas
 The slowest = Yang paling lambat
 Each server = Setiap server
@@ -21,6 +20,4 @@ Name = Nama
 Average {level} · highest {max} = Rata-rata {level} · tertinggi {max}
 Now = Sekarang
 Add a server = Tambah server
-Remove = Hapus
-Ping this server = Ping server ini
 Up to 8 servers. One always stays on. = Hingga 8 server. Satu selalu tetap aktif.

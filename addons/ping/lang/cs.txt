@@ -3,7 +3,6 @@
 Ping = Ping
 Ping of your servers, with a bar for every answer = Ping vašich serverů s proužkem pro každou odpověď
 Servers = Servery
-Servers... = Servery...
 On the taskbar = Na hlavním panelu
 The slowest = Nejpomalejší
 Each server = Každý server
@@ -21,6 +20,4 @@ Name = Název
 Average {level} · highest {max} = Průměr {level} · nejvíc {max}
 Now = Teď
 Add a server = Přidat server
-Remove = Odebrat
-Ping this server = Pingat tento server
 Up to 8 servers. One always stays on. = Až 8 serverů. Jeden vždy zůstane zapnutý.

@@ -3,7 +3,6 @@
 Ping = পিং
 Ping of your servers, with a bar for every answer = আপনার সার্ভারগুলোর পিং, প্রতিটি উত্তরের জন্য একটি বার
 Servers = সার্ভার
-Servers... = সার্ভার...
 On the taskbar = টাস্কবারে
 The slowest = সবচেয়ে ধীর
 Each server = প্রতিটি সার্ভার
@@ -21,6 +20,4 @@ Name = নাম
 Average {level} · highest {max} = গড় {level} · সর্বোচ্চ {max}
 Now = এখন
 Add a server = একটি সার্ভার যোগ করুন
-Remove = সরান
-Ping this server = এই সার্ভার পিং করুন
 Up to 8 servers. One always stays on. = সর্বোচ্চ 8টি সার্ভার। একটি সবসময় চালু থাকে।

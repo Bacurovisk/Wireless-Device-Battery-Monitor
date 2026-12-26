@@ -502,8 +502,11 @@ The add-on's page shows the code. The whole story is in its log (see **The log**
 
 A setting is `{"kind", "key", "name", "default"}`, with `"glyph": "E768"` for its icon on the page. `kind` is `toggle` (0 or 1), `cycle` (one of
 `"values": [15, 30, 60]`, chosen from a list, shown with `"suffix"`; `"names": ["Never"]` are words for the
-first of the values), `wheel` (the key held for the wheel), `button` (nothing is kept: a click sends the
-`key` to the add-on as a command, for example to open a window of its own),
+first of the values), `wheel` (the key held for the wheel), `list` (lines of two
+texts, which the user adds, changes, switches off and removes on the page; `"names": ["Address", "Name"]` are
+the headings, `"auto": "Add a server"` stands in the empty line, `"values": [1, 8]` are how many have to stay on
+and how many there can be; it is kept as `address<TAB>name<TAB>address<TAB>name`, with `!` before a line that is
+off: write your first lines there yourself, and check what you read),
 `several` (some of the lines of `choices.txt`: their ids with commas between, at least one) or `choose` (one of the lines of `choices.txt` in the add-on's folder: `id<TAB>name`, or
 `id<TAB>name<TAB>icons/one.png` with a picture from that folder; `"auto"` is what no choice is
 called). The value is sent with `set`, see **The add-on's own file**.

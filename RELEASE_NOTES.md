@@ -59,7 +59,7 @@ Fixes for what you reported after 3.0, new devices and what you asked for. Thank
 - **Rings of the add-ons' widgets** (temperatures, ping) go round to a new value and over to red smoothly, like those of the batteries.
 - **Icon only** is now the icon alone for the add-ons' readings too.
 - **Show temperatures and percentages (add-ons only):** a switch of its own beside *Show battery percentage*. In rings and *Icon only* both start switched off.
-- **Ping**, a new official add-on by [KimberlyWay](https://github.com/KimberlyWay): the ping of up to eight servers on the taskbar, with a card that has a bar for every answer. It pings only the servers on your list; at first these are Cloudflare's, Google's and Quad9's. *Servers...* in its settings adds, switches off and removes them; one always stays on. As a ring it fills up to 100 ms (or what you choose) and turns red above that; *Red when slow* switches the red off.
+- **Ping**, a new official add-on by [KimberlyWay](https://github.com/KimberlyWay): the ping of up to eight servers on the taskbar, with a card that has a bar for every answer. It pings only the servers on your list; at first these are Cloudflare's, Google's and Quad9's. *Servers* in its settings adds, switches off and removes them; one always stays on. As a ring it fills up to 100 ms (or what you choose) and turns red above that; *Red when slow* switches the red off.
 - **A finished add-on for a device to start from:** [addons/examples/logitech-g-pro-2-lightspeed](addons/examples/logitech-g-pro-2-lightspeed) is a driver for that mouse: battery, DPI levels and polling rate.
 - **Bars for every widget:** the disk, the other readings and the microphone can be shown with a bar like a battery, and in the style with the icon above the number all numbers stand on one line.
 - **Widgets as wide as what they show:** no empty place beside `0%` any more. A widget grows and shrinks smoothly with its number and the ones beside it move along; behind a full-screen program they wait until it is gone. A new icon beside the clock moves all of them together; one used to stay behind for a moment, under its neighbour.
@@ -70,7 +70,7 @@ Fixes for what you reported after 3.0, new devices and what you asked for. Thank
 - **The updater knows the coming names of the setups,** `BatteryHub-Taskbar-Setup-v...-x64.exe` and `-arm64.exe`. This release still has the old ones, as BatteryHub 2.9 and older could take the wrong file otherwise.
 - **Older versions of the official add-ons** are a page of their own that shows which one is installed, instead of a plain menu.
 - **Load and temperature in one widget:** `6% 44 °C` behind one icon, for the CPU, the GPU and the disks (*Components* settings, #1367). You choose whether its ring shows the load or the temperature, and the hover card has both charts.
-- **An add-on's settings can have a button** that sends it a command, e.g. to open a window of its own (`button` in the [guide](docs/ADDONS.md)).
+- **An add-on's settings can have a list** of lines to add, switch off and remove, like Ping's servers (`list` in the [guide](docs/ADDONS.md)).
 - **New values every** 2, 5, 10 or 30 seconds for a calmer taskbar (*Components* settings, #1095).
 
 ### New devices

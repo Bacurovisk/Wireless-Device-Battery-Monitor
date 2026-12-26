@@ -1674,6 +1674,8 @@ struct Dash {
     diagnostics_copied: Option<bool>,
     /// The field that edits a stage's value, with the stage's token.
     dpi_editor: Option<(HWND, u8)>,
+    /// The field open in a list of an add-on's settings, and which text it is.
+    line_editor: Option<(HWND, u32)>,
     dpi_slider: DpiSliderInteraction,
     dpi_slider_focus: Option<u8>,
     dpi_input_invalid: bool,
@@ -1778,6 +1780,7 @@ impl Dash {
             panel_reveal: false,
             diagnostics_copied: None,
             dpi_editor: None,
+            line_editor: None,
             dpi_slider: DpiSliderInteraction::Idle,
             dpi_slider_focus: None,
             dpi_input_invalid: false,
@@ -3528,6 +3531,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                     }
                     return LRESULT(0);
                 }
+                addons_page::end_edit(true);
                 let hit = with(|d| {
                     d.close_dpi_edit();
                     // Enter on the focused control is a click on it, wherever the pointer is.
@@ -3981,6 +3985,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 with(|d| d.refresh_theme());
                 LRESULT(0)
             }
+            WM_COMMAND if (wp.0 >> 16) as u32 == EN_KILLFOCUS && addons_page::is_editor(lp.0) => {
+                addons_page::end_edit(true);
+                LRESULT(0)
+            }
             WM_COMMAND if (wp.0 >> 16) as u32 == EN_CHANGE && lp.0 != 0 => {
                 keyboard::search_changed(HWND(lp.0 as *mut _));
                 LRESULT(0)
@@ -4004,6 +4012,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 LRESULT(0)
             }
             WM_DPICHANGED => {
+                addons_page::end_edit(true);
                 let r = &*(lp.0 as *const RECT);
                 with(|d| {
                     d.cancel_mouse_slider();
@@ -4442,7 +4451,7 @@ pub fn run_standalone(args: &[String]) {
         with(|d| d.sync_device_settings(false));
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
-            if pre_translate_dpi_edit(&msg) || keyboard::pre_translate_search(&msg) || crate::report_window::pre_translate(&msg) {
+            if pre_translate_dpi_edit(&msg) || addons_page::pre_translate(&msg) || keyboard::pre_translate_search(&msg) || crate::report_window::pre_translate(&msg) {
                 continue;
             }
             let _ = TranslateMessage(&msg);

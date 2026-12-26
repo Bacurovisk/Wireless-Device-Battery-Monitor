@@ -3,7 +3,6 @@
 Ping = Ping
 Ping of your servers, with a bar for every answer = Le ping de vos serveurs, avec une barre par réponse
 Servers = Serveurs
-Servers... = Serveurs...
 On the taskbar = Dans la barre des tâches
 The slowest = Le plus lent
 Each server = Chaque serveur
@@ -21,6 +20,4 @@ Name = Nom
 Average {level} · highest {max} = Moyenne {level} · maximum {max}
 Now = Maintenant
 Add a server = Ajouter un serveur
-Remove = Supprimer
-Ping this server = Envoyer un ping à ce serveur
 Up to 8 servers. One always stays on. = Jusqu'à 8 serveurs. L'un d'eux reste toujours activé.

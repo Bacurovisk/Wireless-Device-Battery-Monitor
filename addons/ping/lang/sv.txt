@@ -3,7 +3,6 @@
 Ping = Ping
 Ping of your servers, with a bar for every answer = Dina servrars ping, med en stapel för varje svar
 Servers = Servrar
-Servers... = Servrar...
 On the taskbar = I aktivitetsfältet
 The slowest = Den långsammaste
 Each server = Varje server
@@ -21,6 +20,4 @@ Name = Namn
 Average {level} · highest {max} = Medel {level} · högst {max}
 Now = Nu
 Add a server = Lägg till en server
-Remove = Ta bort
-Ping this server = Pinga den här servern
 Up to 8 servers. One always stays on. = Upp till 8 servrar. En är alltid på.

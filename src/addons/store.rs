@@ -118,13 +118,6 @@ pub fn set(id: &str, key: &str, value: &str) -> bool {
     true
 }
 
-/// Sends the add-on `id` a command of its own, which may open a window. False as with `set`.
-pub fn press(id: &str, command: &str) -> bool {
-    let Some(send) = *SEND.lock().unwrap_or_else(|e| e.into_inner()) else { return false };
-    let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(u32::MAX) };
-    send(id, command)
-}
-
 /// A request that was handed on elsewhere (the taskbar got it from the dashboard): shown already.
 pub fn note(id: &str, key: &str, value: &str) {
     let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());

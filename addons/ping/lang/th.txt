@@ -3,7 +3,6 @@
 Ping = ปิง
 Ping of your servers, with a bar for every answer = ปิงของเซิร์ฟเวอร์ของคุณ พร้อมแถบสำหรับทุกการตอบกลับ
 Servers = เซิร์ฟเวอร์
-Servers... = เซิร์ฟเวอร์...
 On the taskbar = บนแถบงาน
 The slowest = ที่ช้าที่สุด
 Each server = แต่ละเซิร์ฟเวอร์
@@ -21,6 +20,4 @@ Name = ชื่อ
 Average {level} · highest {max} = เฉลี่ย {level} · สูงสุด {max}
 Now = ตอนนี้
 Add a server = เพิ่มเซิร์ฟเวอร์
-Remove = ลบ
-Ping this server = ปิงเซิร์ฟเวอร์นี้
 Up to 8 servers. One always stays on. = สูงสุด 8 เซิร์ฟเวอร์ และจะเปิดไว้อย่างน้อยหนึ่งเครื่องเสมอ

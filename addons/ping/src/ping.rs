@@ -127,19 +127,8 @@ fn whole(kept: &str) -> Vec<Entry> {
     list
 }
 
-pub fn list() -> Vec<Entry> {
+fn list() -> Vec<Entry> {
     whole(&shared::setting(SETTING))
-}
-
-/// How many of these lines are pinged.
-pub fn active(list: &[Entry]) -> usize {
-    list.iter().filter(|s| s.on && !host(&s.host).is_empty()).count()
-}
-
-pub fn keep(list: &[Entry]) {
-    if active(list) > 0 && parse(&written(list)) != self::list() {
-        shared::keep(SETTING, &written(list));
-    }
 }
 
 fn written(list: &[Entry]) -> String {
@@ -164,7 +153,12 @@ pub fn follow() {
         return;
     }
     let mut old = std::mem::take(&mut all.1);
-    all.0 = text;
+    // What is kept is what counts here: BatteryHub shows it.
+    let whole = written(&list());
+    if whole != text {
+        shared::keep(SETTING, &whole);
+    }
+    all.0 = whole;
     for Entry { host, name, .. } in list().into_iter().filter(|s| s.on) {
         let name = if name.is_empty() { host.clone() } else { name };
         let kept = old.iter().position(|s| s.host == host).map(|i| old.swap_remove(i));
@@ -266,7 +260,7 @@ mod tests {
         assert_eq!(parse(&written(&[own(" ", "x"), own("a.b", "c\td")])), [own("a.b", "c d")]);
         // One that is switched off stays on the list, with its name.
         let two = vec![own("a.b", "n"), Entry { on: false, ..own("c.d", "off") }];
-        assert_eq!((parse(&written(&two)), active(&two)), (two.clone(), 1));
+        assert_eq!(parse(&written(&two)), two);
         assert_eq!(parse(&written(&vec![own("a.b", "n"); 20])).len(), MOST);
     }
 
@@ -275,7 +269,7 @@ mod tests {
         assert_eq!(whole(""), parse(FIRST));
         assert_eq!(whole(NONE), parse(FIRST));
         assert_eq!(whole("!a.b\tn\t!c.d\tm").iter().map(|s| s.on).collect::<Vec<_>>(), [true, false]);
-        assert_eq!(active(&whole("a.b\tn\t!c.d\tm")), 1);
+        assert_eq!(whole("a.b\tn\t!c.d\tm").iter().map(|s| s.on).collect::<Vec<_>>(), [true, false]);
     }
 
     #[test]

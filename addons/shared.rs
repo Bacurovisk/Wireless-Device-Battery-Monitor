@@ -54,6 +54,8 @@ unsafe impl Send for Host {}
 unsafe impl Sync for Host {}
 
 pub enum Got {
+    /// Not every add-on takes commands.
+    #[allow(dead_code)]
     Command(String),
     Nothing,
     End,
@@ -63,7 +65,7 @@ impl Host {
     /// A command, or nothing within `ms`. `set <key> <value>` is taken here: the add-on keeps it in
     /// its own file (see `keep`) and the caller sees nothing, then reads its settings again.
     pub fn wait(&self, ms: u32) -> Got {
-        let mut buf = [0u8; 1024];
+        let mut buf = [0u8; 4096];
         match (self.poll)(self.ctx, buf.as_mut_ptr(), buf.len(), ms) {
             -1 => Got::End,
             n if n >= 0 => {

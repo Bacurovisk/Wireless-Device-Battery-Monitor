@@ -3,7 +3,6 @@
 Ping = Ping
 Ping of your servers, with a bar for every answer = Pingul serverelor tale, cu o bară pentru fiecare răspuns
 Servers = Servere
-Servers... = Servere...
 On the taskbar = Pe bara de activități
 The slowest = Cel mai lent
 Each server = Fiecare server
@@ -21,6 +20,4 @@ Name = Nume
 Average {level} · highest {max} = Medie {level} · maxim {max}
 Now = Acum
 Add a server = Adaugă un server
-Remove = Elimină
-Ping this server = Trimite ping la acest server
 Up to 8 servers. One always stays on. = Până la 8 servere. Unul rămâne mereu pornit.

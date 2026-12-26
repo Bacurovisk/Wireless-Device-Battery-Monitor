@@ -3,7 +3,6 @@
 Ping = Ping
 Ping of your servers, with a bar for every answer = サーバーの Ping を応答ごとのバーで表示
 Servers = サーバー
-Servers... = サーバー...
 On the taskbar = タスクバーの表示
 The slowest = 最も遅いサーバー
 Each server = 各サーバー
@@ -21,6 +20,4 @@ Name = 名前
 Average {level} · highest {max} = 平均 {level} · 最大 {max}
 Now = 今
 Add a server = サーバーを追加
-Remove = 削除
-Ping this server = このサーバーに ping する
 Up to 8 servers. One always stays on. = サーバーは最大 8 台。1 台は常にオンのままです。
