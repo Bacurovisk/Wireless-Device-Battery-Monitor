@@ -24,6 +24,6 @@ Large = Nagy
 Vinyl = Bakelit
 In the music widget = A zene widgetben
 Separate widget = Külön widget
-Sharper covers in full screen = Élesebb borítók teljes képernyőn
+Sharper covers = Élesebb borítók
 Look for a larger picture when the player gives a small one. It comes from Apple's iTunes search, which is sent the song's title and artist. Nothing else is sent. = Nagyobb képet keres, ha a lejátszó csak kicsit ad. A kép az Apple iTunes keresőjéből jön, amely megkapja a dal címét és előadóját. Semmi mást nem küld el.
 What is playing, with the player's buttons = Ami épp szól, a lejátszó gombjaival

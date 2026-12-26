@@ -24,6 +24,6 @@ Large = বড়
 Vinyl = ভিনাইল
 In the music widget = মিউজিক উইজেটের ভেতরে
 Separate widget = আলাদা উইজেট
-Sharper covers in full screen = পূর্ণ পর্দায় আরও স্পষ্ট কভার
+Sharper covers = আরও স্পষ্ট কভার
 Look for a larger picture when the player gives a small one. It comes from Apple's iTunes search, which is sent the song's title and artist. Nothing else is sent. = প্লেয়ার ছোট ছবি দিলে বড় ছবি খোঁজে। ছবিটি আসে Apple-এর iTunes অনুসন্ধান থেকে, যেখানে গানের শিরোনাম ও শিল্পীর নাম পাঠানো হয়। আর কিছু পাঠানো হয় না।
 What is playing, with the player's buttons = কী বাজছে, প্লেয়ারের বোতামসহ

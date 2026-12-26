@@ -24,6 +24,6 @@ Large = Великий
 Vinyl = Вініл
 In the music widget = У віджеті музики
 Separate widget = Окремий віджет
-Sharper covers in full screen = Чіткіші обкладинки на весь екран
+Sharper covers = Чіткіші обкладинки
 Look for a larger picture when the player gives a small one. It comes from Apple's iTunes search, which is sent the song's title and artist. Nothing else is sent. = Шукає більше зображення, коли програвач дає мале. Воно береться з пошуку iTunes компанії Apple, куди надсилаються назва й виконавець. Більше нічого не надсилається.
 What is playing, with the player's buttons = Що грає, з кнопками програвача

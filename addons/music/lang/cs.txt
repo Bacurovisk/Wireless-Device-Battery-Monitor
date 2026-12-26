@@ -24,6 +24,6 @@ Large = Velký
 Vinyl = Vinyl
 In the music widget = Ve widgetu hudby
 Separate widget = Samostatný widget
-Sharper covers in full screen = Ostřejší obaly na celé obrazovce
+Sharper covers = Ostřejší obaly
 Look for a larger picture when the player gives a small one. It comes from Apple's iTunes search, which is sent the song's title and artist. Nothing else is sent. = Když přehrávač dá malý obrázek, najde větší. Pochází z vyhledávání iTunes od Applu, kam se pošle název skladby a interpret. Nic jiného se neposílá.
 What is playing, with the player's buttons = Co právě hraje, s tlačítky přehrávače

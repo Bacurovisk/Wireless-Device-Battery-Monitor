@@ -24,6 +24,6 @@ Large = Mare
 Vinyl = Vinil
 In the music widget = În widgetul de muzică
 Separate widget = Widget separat
-Sharper covers in full screen = Coperți mai clare pe tot ecranul
+Sharper covers = Coperți mai clare
 Look for a larger picture when the player gives a small one. It comes from Apple's iTunes search, which is sent the song's title and artist. Nothing else is sent. = Caută o imagine mai mare când playerul oferă una mică. Vine din căutarea iTunes de la Apple, care primește titlul și artistul. Nu se trimite nimic altceva.
 What is playing, with the player's buttons = Ce se redă, cu butoanele playerului

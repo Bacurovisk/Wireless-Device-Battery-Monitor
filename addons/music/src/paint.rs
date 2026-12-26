@@ -739,8 +739,12 @@ pub fn stage_back(n: &Now, w: i32, h: i32) -> Vec<u32> {
 }
 
 fn sample(cover: &[u32], u: f32, v: f32) -> u32 {
-    let at = |t: f32| ((t * COVER as f32) as i32).clamp(0, COVER - 1);
-    cover[(at(v) * COVER + at(u)) as usize] & 0xFF_FFFF
+    sample_of(cover, COVER, u, v)
+}
+
+fn sample_of(cover: &[u32], size: i32, u: f32, v: f32) -> u32 {
+    let at = |t: f32| ((t * size as f32) as i32).clamp(0, size - 1);
+    cover[(at(v) * size + at(u)) as usize] & 0xFF_FFFF
 }
 
 /// The cover's liveliest colour, light enough to read on a dark card: for bars and progress.
@@ -763,12 +767,13 @@ fn accent(n: &Now) -> u32 {
 }
 
 fn art(c: &mut Canvas, n: &Now, x: i32, y: i32, side: i32, r: f32, fg: u32) {
-    match &n.cover {
-        Some(px) => c.round(x, y, side, side, r, 1.0, |xx, yy| {
+    let large = n.sharp.as_ref().filter(|_| side > COVER).map(|px| (px, SHARP));
+    match large.or(n.cover.as_ref().map(|px| (px, COVER))) {
+        Some((px, size)) => c.round(x, y, side, side, r, 1.0, |xx, yy| {
             // Averaged over the pixels it covers: the cover is drawn smaller than it is.
             let mut sum = [0u32; 3];
             for (du, dv) in [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)] {
-                let p = sample(px, (xx as f32 + du) / side as f32, (yy as f32 + dv) / side as f32);
+                let p = sample_of(px, size, (xx as f32 + du) / side as f32, (yy as f32 + dv) / side as f32);
                 for (i, t) in sum.iter_mut().enumerate() {
                     *t += (p >> (8 * i)) & 0xFF;
                 }
@@ -1316,6 +1321,18 @@ mod tests {
     }
 
     #[test]
+    fn a_large_card_draws_the_sharper_cover_and_a_small_one_does_not() {
+        let filled = |size: i32, c: u32| Some(Arc::new(vec![c; (size * size) as usize]));
+        let n = Now { title: "Song".into(), cover: filled(COVER, 0xFF00_00FF), sharp: filled(SHARP, 0xFFFF_0000), ..Default::default() };
+        let middle = |style| {
+            let (px, w, _) = card(style, &n, 1.0, 0);
+            let (x, y, side) = plan(style).art;
+            px[(y + side / 2.0) as usize * w as usize + (x + side / 2.0) as usize] & 0xFF_FFFF
+        };
+        assert_eq!((middle(Style::Large), middle(Style::Compact)), (0xFF_0000, 0x00_00FF));
+    }
+
+    #[test]
     fn another_size_of_a_cover_is_known_from_another_cover() {
         let of = |f: &dyn Fn(i32, i32) -> i32| (0..COVER * COVER).map(|i| 0xFF00_0000 | f(i % COVER, i / COVER).clamp(0, 255) as u32 * 0x01_01_01).collect::<Vec<u32>>();
         let one = of(&|x, y| x + y / 2);
@@ -1452,6 +1469,8 @@ mod tests {
 // ---- what plays ---------------------------------------------------------------------------
 /// Side of the decoded cover (px).
 pub const COVER: i32 = 128;
+/// The side of the picture for covers drawn larger than that, with "Sharper covers" on.
+pub const SHARP: i32 = 512;
 
 #[derive(Clone, Default)]
 pub struct Now {
@@ -1464,6 +1483,8 @@ pub struct Now {
     pub read: Option<Instant>,
     /// COVER x COVER, opaque 0xAARRGGBB.
     pub cover: Option<Arc<Vec<u32>>>,
+    /// SHARP x SHARP, with "Sharper covers" on.
+    pub sharp: Option<Arc<Vec<u32>>>,
     /// The cover as the player gave it: the full screen decodes it big.
     pub cover_file: Option<Arc<Vec<u8>>>,
     /// The words of the song, (second, line), in order (LRC).

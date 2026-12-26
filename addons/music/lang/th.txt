@@ -24,6 +24,6 @@ Large = ใหญ่
 Vinyl = ไวนิล
 In the music widget = ในวิดเจ็ตเพลง
 Separate widget = วิดเจ็ตแยก
-Sharper covers in full screen = ปกที่คมชัดขึ้นในโหมดเต็มจอ
+Sharper covers = ปกที่คมชัดขึ้น
 Look for a larger picture when the player gives a small one. It comes from Apple's iTunes search, which is sent the song's title and artist. Nothing else is sent. = ค้นหารูปที่ใหญ่ขึ้นเมื่อโปรแกรมเล่นให้รูปเล็กมา รูปมาจากการค้นหา iTunes ของ Apple ซึ่งจะได้รับชื่อเพลงและศิลปิน ไม่มีการส่งข้อมูลอื่น
 What is playing, with the player's buttons = เพลงที่กำลังเล่น พร้อมปุ่มของเครื่องเล่น

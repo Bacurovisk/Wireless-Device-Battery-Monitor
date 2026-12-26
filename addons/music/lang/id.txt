@@ -24,6 +24,6 @@ Large = Besar
 Vinyl = Vinil
 In the music widget = Di dalam widget musik
 Separate widget = Widget terpisah
-Sharper covers in full screen = Sampul lebih tajam di layar penuh
+Sharper covers = Sampul lebih tajam
 Look for a larger picture when the player gives a small one. It comes from Apple's iTunes search, which is sent the song's title and artist. Nothing else is sent. = Mencari gambar yang lebih besar saat pemutar hanya memberi yang kecil. Gambar berasal dari pencarian iTunes milik Apple, yang menerima judul lagu dan artisnya. Tidak ada lagi yang dikirim.
 What is playing, with the player's buttons = Yang sedang diputar, dengan tombol pemutar

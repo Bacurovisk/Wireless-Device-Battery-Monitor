@@ -24,6 +24,6 @@ Large = 大
 Vinyl = 黑膠
 In the music widget = 在音樂小工具中
 Separate widget = 獨立的小工具
-Sharper covers in full screen = 全螢幕時顯示更清晰的封面
+Sharper covers = 顯示更清晰的封面
 Look for a larger picture when the player gives a small one. It comes from Apple's iTunes search, which is sent the song's title and artist. Nothing else is sent. = 播放器只提供小圖時，尋找更大的圖片。圖片來自 Apple 的 iTunes 搜尋，會傳送歌名和歌手。不會傳送其他內容。
 What is playing, with the player's buttons = 正在播放的內容與播放器按鈕

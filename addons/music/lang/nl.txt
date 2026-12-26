@@ -24,6 +24,6 @@ Large = Groot
 Vinyl = Vinyl
 In the music widget = In de muziekwidget
 Separate widget = Aparte widget
-Sharper covers in full screen = Scherpere hoezen in volledig scherm
+Sharper covers = Scherpere hoezen
 Look for a larger picture when the player gives a small one. It comes from Apple's iTunes search, which is sent the song's title and artist. Nothing else is sent. = Zoekt een grotere afbeelding als de speler een kleine geeft. Die komt uit de iTunes-zoekfunctie van Apple, die de titel en artiest krijgt. Verder wordt er niets verstuurd.
 What is playing, with the player's buttons = Wat er speelt, met de knoppen van de speler

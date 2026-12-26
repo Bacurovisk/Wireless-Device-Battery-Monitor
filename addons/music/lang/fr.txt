@@ -24,6 +24,6 @@ Large = Grand
 Vinyl = Vinyle
 In the music widget = Dans le widget de musique
 Separate widget = Widget séparé
-Sharper covers in full screen = Pochettes plus nettes en plein écran
+Sharper covers = Pochettes plus nettes
 Look for a larger picture when the player gives a small one. It comes from Apple's iTunes search, which is sent the song's title and artist. Nothing else is sent. = Cherche une image plus grande quand le lecteur en donne une petite. Elle vient de la recherche iTunes d'Apple, qui reçoit le titre et l'artiste. Rien d'autre n'est envoyé.
 What is playing, with the player's buttons = Ce qui joue, avec les boutons du lecteur

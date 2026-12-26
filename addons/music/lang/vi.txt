@@ -24,6 +24,6 @@ Large = Lớn
 Vinyl = Đĩa than
 In the music widget = Trong widget nhạc
 Separate widget = Widget riêng
-Sharper covers in full screen = Ảnh bìa sắc nét hơn khi toàn màn hình
+Sharper covers = Ảnh bìa sắc nét hơn
 Look for a larger picture when the player gives a small one. It comes from Apple's iTunes search, which is sent the song's title and artist. Nothing else is sent. = Tìm ảnh lớn hơn khi trình phát chỉ đưa ảnh nhỏ. Ảnh lấy từ tìm kiếm iTunes của Apple, nơi nhận tên bài hát và nghệ sĩ. Không gửi gì khác.
 What is playing, with the player's buttons = Bài đang phát, kèm nút của trình phát

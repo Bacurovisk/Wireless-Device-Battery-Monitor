@@ -24,6 +24,6 @@ Large = 크게
 Vinyl = 바이닐
 In the music widget = 음악 위젯 안
 Separate widget = 별도 위젯
-Sharper covers in full screen = 전체 화면에서 더 선명한 커버
+Sharper covers = 더 선명한 커버
 Look for a larger picture when the player gives a small one. It comes from Apple's iTunes search, which is sent the song's title and artist. Nothing else is sent. = 플레이어가 작은 이미지를 줄 때 더 큰 이미지를 찾습니다. 이미지는 Apple의 iTunes 검색에서 가져오며, 곡 제목과 아티스트가 전송됩니다. 그 밖에는 아무것도 보내지 않습니다.
 What is playing, with the player's buttons = 재생 중인 곡과 플레이어 버튼

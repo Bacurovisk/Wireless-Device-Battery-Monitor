@@ -61,6 +61,8 @@ fn sound_programs() -> Result<Vec<(String, u32, bool)>> {
 }
 
 static FETCHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// A larger cover is being looked for.
+static SEARCHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The song is only music: no text is shown, BatteryHub puts a note in its place.
 const INSTRUMENTAL: &str = "instrumental";
@@ -162,6 +164,15 @@ fn larger_cover(title: &str, artist: &str, small: &[u32]) -> std::result::Result
         seen.push(url);
     }
     Err("no picture that looks the same".into())
+}
+
+type Cover = (Arc<Vec<u8>>, Option<Arc<Vec<u32>>>, Arc<Vec<u8>>, Option<Arc<Vec<u32>>>);
+
+/// Draws the cover from `file` from now on. The small picture is made anew too: a card is drawn again when that changes.
+fn sharpen(c: &mut Cover, file: Arc<Vec<u8>>) {
+    if let (Ok(small), Ok(sharp)) = (paint::cover_of(&file), paint::cover_sized(&file, paint::SHARP)) {
+        (c.1, c.2, c.3) = (Some(Arc::new(small)), file, Some(Arc::new(sharp)));
+    }
 }
 
 /// The addresses of the covers (100 px) in an answer of the search; only Apple's own.
@@ -419,8 +430,8 @@ fn player(host: &Host, folder: &std::path::Path, commands: Receiver<String>) {
     let mut said_at = Instant::now();
     let mut track_at = Instant::now();
     let mut length_before = 0.0;
-    // The cover as the player gave it, its small picture, and the file for the full screen.
-    let mut cover: Option<(Arc<Vec<u8>>, Option<Arc<Vec<u32>>>, Arc<Vec<u8>>)> = None;
+    // The cover as the player gave it, its small picture, the file for the full screen, and the picture for large cards.
+    let mut cover: Option<Cover> = None;
     // The cover a larger one was looked for, and what was found.
     let mut sharpened: Option<Arc<Vec<u8>>> = None;
     let larger: Arc<std::sync::Mutex<Option<(Arc<Vec<u8>>, Vec<u8>)>>> = Default::default();
@@ -532,7 +543,9 @@ fn player(host: &Host, folder: &std::path::Path, commands: Receiver<String>) {
         let moved = (now.position - expected).abs() > 0.6;
         let same = now.title == said.title && now.artist == said.artist && now.playing == said.playing && now.length == said.length && !moved;
         let mut new = first || !same || std::mem::take(&mut new_lyrics);
-        if track {
+        let sharper = shared::flag("MusicCovers", false);
+        // Switched off: back to the cover as the player gives it.
+        if track || (!sharper && sharpened.take().is_some()) {
             cover = None;
         }
         // Players name the new song first and change the cover a moment later: until then this is
@@ -542,36 +555,45 @@ fn player(host: &Host, folder: &std::path::Path, commands: Receiver<String>) {
         {
             let small = paint::cover_of(&bytes).ok().map(Arc::new);
             let file = Arc::new(bytes);
-            cover = Some((file.clone(), small, file));
+            cover = Some((file.clone(), small, file, None));
             new = true;
         }
-        // The full screen needs more than the few pixels some players give.
-        if stage::is_open()
-            && shared::flag("MusicCovers", false)
-            && let Some((given, Some(small), _)) = &cover
-            && !sharpened.as_ref().is_some_and(|s| Arc::ptr_eq(s, given))
+        // Large cards and the full screen need more than the few pixels some players give. One search at a time,
+        // and not in the moment everything starts, as with the lyrics.
+        if sharper
+            && began.elapsed() > Duration::from_millis(1500)
+            && let Some(c) = cover.as_mut()
+            && let (given, Some(small)) = (c.0.clone(), c.1.clone())
+            && !sharpened.as_ref().is_some_and(|s| Arc::ptr_eq(s, &given))
+            && !SEARCHING.load(std::sync::atomic::Ordering::Relaxed)
         {
             sharpened = Some(given.clone());
-            if paint::width_of(given).is_ok_and(|w| w < 500) {
-                let (slot, given, small, t, a) = (larger.clone(), given.clone(), small.clone(), now.title.clone(), now.artist.clone());
-                std::thread::spawn(move || match larger_cover(&t, &a, &small) {
-                    Ok(bytes) => {
-                        shared::log("music", &format!("larger cover for \"{t}\" by {a}: {} bytes", bytes.len()));
-                        *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some((given, bytes));
+            sharpen(c, given.clone());
+            new = true;
+            if paint::width_of(&given).is_ok_and(|w| w < 500) {
+                SEARCHING.store(true, std::sync::atomic::Ordering::Relaxed);
+                let (slot, t, a) = (larger.clone(), now.title.clone(), now.artist.clone());
+                std::thread::spawn(move || {
+                    match larger_cover(&t, &a, &small) {
+                        Ok(bytes) => {
+                            shared::log("music", &format!("larger cover for \"{t}\" by {a}: {} bytes", bytes.len()));
+                            *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some((given, bytes));
+                        }
+                        Err(why) => shared::log("music", &format!("larger cover for \"{t}\" by {a}: {why}")),
                     }
-                    Err(why) => shared::log("music", &format!("larger cover for \"{t}\" by {a}: {why}")),
+                    SEARCHING.store(false, std::sync::atomic::Ordering::Relaxed);
                 });
             }
         }
         if let Some((of, bytes)) = larger.lock().unwrap_or_else(|e| e.into_inner()).take()
             && let Some(c) = cover.as_mut().filter(|c| Arc::ptr_eq(&c.0, &of))
         {
-            c.2 = Arc::new(bytes);
+            sharpen(c, Arc::new(bytes));
             new = true;
         }
         if new {
-            let (cover_file, small) = cover.clone().map_or((None, None), |c| (Some(c.2), c.1));
-            let shown = paint::Now { title: now.title.clone(), artist: now.artist.clone(), playing: now.playing, at: now.position, len: now.length, cover: small, cover_file, lyrics: lyrics.clone(), ..Default::default() };
+            let (cover_file, small, sharp) = cover.clone().map_or((None, None, None), |c| (Some(c.2), c.1, c.3));
+            let shown = paint::Now { title: now.title.clone(), artist: now.artist.clone(), playing: now.playing, at: now.position, len: now.length, cover: small, sharp, cover_file, lyrics: lyrics.clone(), ..Default::default() };
             if !state::heard(host, shown) {
                 break;
             }

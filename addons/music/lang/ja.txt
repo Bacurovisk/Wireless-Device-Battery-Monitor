@@ -24,6 +24,6 @@ Large = 大
 Vinyl = レコード
 In the music widget = 音楽ウィジェット内
 Separate widget = 別のウィジェット
-Sharper covers in full screen = 全画面でジャケットをより鮮明に表示
+Sharper covers = ジャケットをより鮮明に表示
 Look for a larger picture when the player gives a small one. It comes from Apple's iTunes search, which is sent the song's title and artist. Nothing else is sent. = プレーヤーの画像が小さいとき、大きな画像を探します。画像は Apple の iTunes 検索から取得し、曲名とアーティスト名を送信します。それ以外は送信しません。
 What is playing, with the player's buttons = 再生中の曲とプレーヤーのボタン
