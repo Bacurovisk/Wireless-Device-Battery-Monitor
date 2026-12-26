@@ -4964,15 +4964,19 @@ impl App {
             .filter_map(|(_, h)| self.widget_rect(bar, h).map(|r| (h, r.0, r.2 - r.0, self.layout_of(h))))
             .collect();
         // The devices' widget is one of the widgets too: another dragged to its place pushes it
-        // aside, so it stops being a wall (it stays where it is until then).
+        // aside, so it stops being a wall (it stays where it is until then). One never placed gets a
+        // place of its own the same way, but not one that only stands elsewhere for lack of room.
         let devices = std::iter::once((self.taskbar, self.strip)).chain(self.mirrors.iter().copied()).find(|m| m.0 == bar).map(|m| m.1);
         let row: Vec<(HWND, i32, i32)> = self.moving_from.iter().map(|f| (f.0, f.1, f.2)).collect();
         let saved = self.free_xs(bar, &row);
-        if let Some(d) = devices.filter(|&d| d != strip)
-            && let Some((f, (free_x, dock))) = self.moving_from.iter_mut().zip(saved).find(|(f, _)| f.0 == d && f.3.side != SIDE_FREE)
-        {
-            (f.3.side, f.3.free_x, f.3.dock) = (SIDE_FREE, free_x, dock);
-            self.note_layout(d, true, |l| (l.side, l.free_x, l.dock) = (SIDE_FREE, free_x, dock));
+        for (i, (free_x, dock)) in saved.into_iter().enumerate() {
+            let (h, side) = (self.moving_from[i].0, self.moving_from[i].3.side);
+            if h == strip || side == SIDE_FREE || !(Some(h) == devices || self.is_sensor(h) && !self.fell_right.borrow().contains_key(&(h.0 as isize))) {
+                continue;
+            }
+            let place = |l: &mut Layout| (l.side, l.free_x, l.dock) = (SIDE_FREE, free_x, dock);
+            place(&mut self.moving_from[i].3);
+            self.note_layout(h, true, place);
         }
         self.hide_tip();
         unsafe {
@@ -8700,7 +8704,7 @@ impl App {
     /// A widget here is of an add-on that is not there or not switched on any more.
     fn lost_an_add_on(&self) -> bool {
         let slots = drawn::slots();
-        self.sensor_kinds.values().any(|k| !slots.contains(k)) || self.device_strips.values().any(|k| k.strip_prefix("addon:").is_some_and(|id| !addon_host::enabled(id)))
+        self.sensor_kinds.values().any(|k| !drawn::add_on_there(k, &slots)) || self.device_strips.values().any(|k| k.strip_prefix("addon:").is_some_and(|id| !addon_host::enabled(id)))
     }
 
     /// Runs `change`, which may make widgets wider or narrower, and puts the ones placed by hand

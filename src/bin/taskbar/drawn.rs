@@ -207,11 +207,33 @@ pub(super) fn take_turned_on(name: &str) -> bool {
 pub(super) fn of_manifests(mut ids: Vec<String>) -> Vec<Widget> {
     // BatteryHub's own add-ons first, all by name: where nobody has moved them they stand this way.
     ids.sort_by_key(|id| (!addons::OFFICIAL.iter().any(|o| o.id == id), id.clone()));
+    let was = lock(&WIDGETS).clone();
     let of = |id: &String| {
         let name = interned(id);
-        addons::widget::look(id, |m| m.as_ref().map(|m| m.widgets.iter().filter(|w| w.key != addon_host::KEY).map(|w| Widget { key: interned(&w.key), id: name, name: w.name.clone(), draw: w.draw, glyph: w.glyph, setting: w.setting.clone(), card: w.card.clone(), device: w.device.clone(), copy: false }).collect::<Vec<_>>()).unwrap_or_default())
+        addons::widget::look(id, |m| m.as_ref().map_or_else(|_| of_unreadable(name, &was), |m| m.widgets.iter().filter(|w| w.key != addon_host::KEY).map(|w| Widget { key: interned(&w.key), id: name, name: w.name.clone(), draw: w.draw, glyph: w.glyph, setting: w.setting.clone(), card: w.card.clone(), device: w.device.clone(), copy: false }).collect::<Vec<_>>()))
     };
     ids.iter().flat_map(of).collect()
+}
+
+/// The add-on's file cannot be read, as while a new one is written: its widgets stay as they were.
+fn of_unreadable(id: &str, was: &[Widget]) -> Vec<Widget> {
+    was.iter().filter(|w| w.id == id && !w.copy).cloned().collect()
+}
+
+/// Whether the add-on of the widget `slot` is there and on, by the widgets there are (`slots`). A copy
+/// (`disk#D`) comes and goes with its reading, also each time its add-on starts again.
+pub(super) fn add_on_there(slot: &str, slots: &[Slot]) -> bool {
+    slots.iter().any(|s| base(s) == base(slot))
+}
+
+#[cfg(test)]
+#[test]
+fn an_add_on_that_starts_again_is_not_one_that_was_switched_off() {
+    assert!(add_on_there("disk#D", &["disk", "cpu"]) && add_on_there("cpu", &["disk", "cpu"]));
+    assert!(!add_on_there("disk#D", &["ping"]) && !add_on_there("ping", &["pings"]));
+    let w = |id: &'static str, key: &'static str, copy: bool| Widget { key, id, name: String::new(), draw: false, glyph: 'x', setting: None, card: None, device: None, copy };
+    let was = [w("a", "disk", false), w("a", "disk#D", true), w("b", "ping", false)];
+    assert!(of_unreadable("a", &was) == [w("a", "disk", false)]);
 }
 
 /// A widget for each of these on every taskbar, hidden while it shows nothing.
