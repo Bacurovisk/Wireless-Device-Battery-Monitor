@@ -26,6 +26,7 @@ An ultra-lightweight Rust program: <b>about 2 MB of RAM</b> without add-ons.<br>
 </h3>
 
 <p align="center">
+<a href="https://youtu.be/PNVMvNpPEqY"><img src="res/video.jpg" width="760" alt="Watch the BatteryHub video on YouTube"></a><br><br>
 <img src="res/screenshot-dashboard.png" width="760" alt="The dashboard: four devices with their levels and charts, the chosen mouse at 30%, 30 h left, and its last 24 hours"><br><br>
 <img src="res/screenshot-taskbar.png" width="308" alt="BatteryHub on the Windows 11 taskbar: graphics card 11%, network speed, RAM 78%, headset 49%, mouse 48%"><br><br>
 <img src="res/screenshot-cards.png" width="760" alt="Hover cards of headphones with noise control, a keyboard's charge and earbuds with their case: level, time left, the last 12 hours and a forecast">
