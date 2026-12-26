@@ -19,7 +19,24 @@ Measured on 2026-12-23, both programs at once, sampled every 2 s for 120 s after
 | Threads (max) | **17** | 18 | 25 | **17** |
 | Handles (max) | 426 | **390** | 675 | **405** |
 
-## v3.1 with four add-ons
+## v3.1, test build 170
+
+Measured on 2026-12-26: the installed test build with its real settings on two monitors, no C++ version beside it, sampled every 2 s for 120 s, one run each; the PC was in light use. Add-ons: Components with loads, temperatures and two disks, Music with lyrics, Microphone, Ping. Raw samples: [`rust-v3.1.csv`](rust-v3.1.csv), [`rust-v3.1-addons-music.csv`](rust-v3.1-addons-music.csv), [`rust-v3.1-addons-paused.csv`](rust-v3.1-addons-paused.csv).
+
+| | Add-ons off | Four add-ons, music playing | Four add-ons, music paused |
+|---|---:|---:|---:|
+| RAM in Task Manager, median | **2.18 MB** | 4.70 MB | 4.86 MB |
+| RAM in Task Manager, average / max | 2.07 / 2.55 MB | 4.54 / 5.31 MB | 4.84 / 5.87 MB |
+| Working set incl. shared system DLLs, average | 8.25 MB | 14.88 MB | 15.19 MB |
+| Private bytes (commit), average | 5.75 MB | 12.86 MB | 13.06 MB |
+| CPU time per minute | **0.22 s** | 1.47 s | 1.57 s |
+| Threads / handles (max) | 14 / 445 | 26 / 686 | 25 / 645 |
+
+The CPU time is Windows' own count, which misses many of the very short moments a frame takes; that is why paused music does not come out lower. Counted in processor cycles over 6 to 20 s, the same settings took 0.25-0.27 % of the processor with music and 0.12 % paused (test build 168: 0.32 % and 0.20 %).
+
+What changed: memory is handed back only when it is clearly over what the program needs, not several times a second (over 2000 page faults a second before, about 350 now); a new reading redraws only its own widget; a picture off the taskbar is copied fewer times on its way to the screen.
+
+## v3.1 with four add-ons, test build 164
 
 Measured on 2026-12-26: the installed test build 164 with its real settings (Components with loads, temperatures and two disks, Music, Microphone, Ping), no C++ version beside it, sampled every 2 s for 120 s. Raw samples: [`rust-v3.1-addons.csv`](rust-v3.1-addons.csv). The build before it (163) and 164 were also run for one minute each with the same settings.
 

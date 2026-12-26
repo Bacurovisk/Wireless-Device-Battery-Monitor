@@ -278,6 +278,17 @@ fn paint_menu_previews() {
 }
 
 #[test]
+fn submenus_keep_to_the_side_the_first_one_went_to() {
+    let at = |left: i32| windows::Win32::Foundation::RECT { left, top: 0, right: left + 226, bottom: 94 };
+    // Measured near the right edge: the root, its submenu at the left, the next one over the root again.
+    assert_eq!(same_side(&at(1694), &at(1471), &at(1691), 0), Some(1248));
+    // To the right all the way, already at the left, or no room there: as Windows has it.
+    assert_eq!(same_side(&at(960), &at(1180), &at(1400), 0), None);
+    assert_eq!(same_side(&at(1694), &at(1471), &at(1248), 0), None);
+    assert_eq!(same_side(&at(400), &at(177), &at(397), 0), None);
+}
+
+#[test]
 fn readings_go_to_a_menu_of_their_own_when_they_have_one() {
     let menu = || unsafe { CreatePopupMenu() }.unwrap();
     let (all, batteries, widgets) = (menu(), menu(), menu());

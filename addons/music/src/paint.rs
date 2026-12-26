@@ -831,25 +831,30 @@ fn record_turn(playing: bool) -> f32 {
     state.0
 }
 
-/// The cover as a record.
-fn record(c: &mut Canvas, n: &Now, x: i32, y: i32, side: i32) {
-    let turn = record_turn(n.playing);
-    let (sin, cos) = turn.sin_cos();
+/// A record without its label: it looks the same however far it has turned.
+fn disc(c: &mut Canvas, x: i32, y: i32, side: i32) {
     c.round(x, y, side, side, side as f32 / 2.0, 1.0, |xx, yy| {
         let (u, v) = ((xx as f32 + 0.5) / side as f32 - 0.5, (yy as f32 + 0.5) / side as f32 - 0.5);
-        let d = u.hypot(v);
-        if d < 0.045 {
-            0x101012
-        } else if d < 0.31 {
-            let (ru, rv) = (u * cos + v * sin, v * cos - u * sin);
-            n.cover.as_ref().map_or(if ru > 0.0 { 0xD0485A } else { 0xB83A4C }, |px| sample(px, ru / 0.62 + 0.5, rv / 0.62 + 0.5))
-        } else {
-            // Grooves, with a shine that stays where the light is.
-            let groove = ((d * side as f32 * 1.3).sin() * 5.0) as i32;
-            let shine = ((v.atan2(u) - 0.8).cos().abs().powi(6) * 34.0) as i32;
-            let g = (22 + groove + shine).clamp(0, 255) as u32;
-            g | g << 8 | g << 16
+        // Grooves, with a shine that stays where the light is.
+        let groove = ((u.hypot(v) * side as f32 * 1.3).sin() * 5.0) as i32;
+        let shine = ((v.atan2(u) - 0.8).cos().abs().powi(6) * 34.0) as i32;
+        let g = (22 + groove + shine).clamp(0, 255) as u32;
+        g | g << 8 | g << 16
+    });
+}
+
+/// The cover as the label of the record at `x`, `y`: this is what turns.
+fn label(c: &mut Canvas, n: &Now, x: i32, y: i32, side: i32) {
+    let (sin, cos) = record_turn(n.playing).sin_cos();
+    let edge = (side as f32 * 0.19).round() as i32;
+    let wide = side - 2 * edge;
+    c.round(x + edge, y + edge, wide, wide, wide as f32 / 2.0, 1.0, |xx, yy| {
+        let (u, v) = (((xx + edge) as f32 + 0.5) / side as f32 - 0.5, ((yy + edge) as f32 + 0.5) / side as f32 - 0.5);
+        if u.hypot(v) < 0.045 {
+            return 0x101012;
         }
+        let (ru, rv) = (u * cos + v * sin, v * cos - u * sin);
+        n.cover.as_ref().map_or(if ru > 0.0 { 0xD0485A } else { 0xB83A4C }, |px| sample(px, ru / 0.62 + 0.5, rv / 0.62 + 0.5))
     });
 }
 
@@ -985,7 +990,8 @@ fn strip_in(style: Style, n: &Now, h: i32, s: f32, light: bool) -> (Vec<u32>, i3
     // Alpha 1 all over: a fully transparent pixel of a layered window lets the mouse through.
     let mut c = Canvas { px: filled((w * h) as usize, 0x0100_0000), w, h, down: 0, left: 0, seen: (0, i32::MAX) };
     if style == Style::Vinyl {
-        record(&mut c, n, px(8.0), (h - side) / 2, side);
+        disc(&mut c, px(8.0), (h - side) / 2, side);
+        label(&mut c, n, px(8.0), (h - side) / 2, side);
     } else if style == Style::Compact {
         let (x, y, inset) = (px(8.0), (h - side) / 2, px(3.5));
         art(&mut c, n, x + inset, y + inset, side - 2 * inset, side as f32, fg);
@@ -1153,8 +1159,8 @@ fn card_in(style: Style, n: &Now, s: f32, band: i32) -> (Vec<u32>, i32, i32) {
             cover_back(&mut back, n, 0, 0, w, h, radius * s, 0.96, 0.42);
             back.left = band;
             match style {
-                // The record turns: drawn at every frame.
-                Style::Vinyl => {}
+                // Its label turns: drawn at every frame.
+                Style::Vinyl => disc(&mut back, ax, ay, side),
                 Style::Compact => art(&mut back, n, ax, ay, side, side as f32 / 2.0, fg),
                 _ => art(&mut back, n, ax, ay, side, 12.0 * s, fg),
             }
@@ -1165,7 +1171,7 @@ fn card_in(style: Style, n: &Now, s: f32, band: i32) -> (Vec<u32>, i32, i32) {
     c.left = band;
     let tint = accent(n);
     match style {
-        Style::Vinyl => record(&mut c, n, ax, ay, side),
+        Style::Vinyl => label(&mut c, n, ax, ay, side),
         Style::Compact => {
             let r = side as f32 / 2.0;
             c.progress(ax as f32 + r, ay as f32 + r, r + 5.0 * s, 3.0 * s, share_shown(n), ring_tint(n), fg, n.playing.then(clock_secs));
@@ -1327,9 +1333,11 @@ mod tests {
         let middle = |style| {
             let (px, w, _) = card(style, &n, 1.0, 0);
             let (x, y, side) = plan(style).art;
-            px[(y + side / 2.0) as usize * w as usize + (x + side / 2.0) as usize] & 0xFF_FFFF
+            // Red, not blue. (Another test may show the volume meanwhile, which dims both.)
+            let p = px[(y + side / 2.0) as usize * w as usize + (x + side / 2.0) as usize];
+            (p >> 16 & 0xFF) > (p & 0xFF)
         };
-        assert_eq!((middle(Style::Large), middle(Style::Compact)), (0xFF_0000, 0x00_00FF));
+        assert_eq!((middle(Style::Large), middle(Style::Compact)), (true, false));
     }
 
     #[test]

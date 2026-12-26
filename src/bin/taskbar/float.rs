@@ -248,7 +248,6 @@ fn floats<R>(f: impl FnOnce(&mut Vec<Float>) -> R) -> R {
         let mut all = all.borrow_mut();
         let all = all.get_or_insert_with(load);
         let out = f(all);
-        ANY.store(!all.is_empty(), std::sync::atomic::Ordering::Relaxed);
         out
     })
 }
@@ -1449,6 +1448,11 @@ fn piled(pile: Vec<Drawn>, gap: i32, slide: &HashMap<String, (f32, f32)>, front:
         let y0 = (tops[i] + down).clamp(0, h - ph);
         for y in 0..*ph {
             let to = &mut px[((y + y0) * w + (w - pw) / 2) as usize..][..*pw as usize];
+            // Where nothing slides nothing lies under it.
+            if slide.is_empty() {
+                to.copy_from_slice(&part[(y * pw) as usize..][..*pw as usize]);
+                continue;
+            }
             for (p, &v) in to.iter_mut().zip(&part[(y * pw) as usize..]) {
                 if v != 0 {
                     *p = if *p == 0x0100_0000 { v } else { over(v, *p) };
@@ -1969,13 +1973,14 @@ fn draw(a: &mut App, hwnd: HWND) -> bool {
     let s = a.bar_target(a.taskbar).s;
     let m = (ROOM * s) as i32;
     let flat = img;
-    let (mut img, fw, fh) = lifted(&flat, w, ht, m, lift, s, form);
-    // What is on screen now: a change that comes while this one runs starts from it, not from nothing.
-    if let Some((old, ..)) = floats(|l| l.iter_mut().find(|f| f.hwnd == h).and_then(|f| f.last.replace((flat, w, ht)))) {
-        give_back(old);
-    }
+    let (fw, fh) = (w + 2 * m, ht + 2 * m);
     let (aim_from, aim_to) = AIM.get();
     let aimed = aim_to != 0 && (h == aim_to || h == aim_from);
+    // At rest the picture goes to the screen as it is: no second one with room around it.
+    let glows = floats(|l| l.iter().any(|f| f.hwnd == h && f.glow > 0.0));
+    let docks = DOCK.with_borrow(|d| d.get(&h).is_some_and(|v| v.0 > 0.0));
+    let plain = !carried && lift < 0.01 && form == (1.0, 1.0) && !aimed && !glows && !docks && fade >= 1.0 && anim.is_none();
+    let mut img = if plain { Vec::new() } else { lifted(&flat, w, ht, m, lift, s, form).0 };
     let glow = floats(|l| {
         let f = l.iter_mut().find(|f| f.hwnd == h)?;
         let to = if aimed { 1.0 } else { 0.0 };
@@ -2071,7 +2076,7 @@ fn draw(a: &mut App, hwnd: HWND) -> bool {
         let mut fresh = !shown || next < 40;
         if next >= 40 {
             let mut hash = std::hash::DefaultHasher::new();
-            (&img, fw, fh, pos.x, pos.y, m).hash(&mut hash);
+            (if plain { &flat } else { &img }, fw, fh, pos.x, pos.y, m).hash(&mut hash);
             fresh |= std::mem::replace(&mut last.0, hash.finish()) != hash.finish();
         } else {
             last.0 = 0;
@@ -2084,9 +2089,14 @@ fn draw(a: &mut App, hwnd: HWND) -> bool {
     });
     let effects = started.elapsed();
     if fresh {
-        a.push_px_at(hwnd, &img, SIZE { cx: fw, cy: fh }, Some(POINT { x: pos.x - m, y: pos.y - m }));
+        let at = Some(POINT { x: pos.x - m, y: pos.y - m });
+        if plain { a.push_alpha(hwnd, &flat, SIZE { cx: w, cy: ht }, m, at, 255) } else { a.push_px_at(hwnd, &img, SIZE { cx: fw, cy: fh }, at) }
     }
     give_back(img);
+    // What is on screen now: a change that comes while this one runs starts from it, not from nothing.
+    if let Some((old, ..)) = floats(|l| l.iter_mut().find(|f| f.hwnd == h).and_then(|f| f.last.replace((flat, w, ht)))) {
+        give_back(old);
+    }
     slow_frame(h, &keys, next, pictured, effects, started.elapsed());
     unsafe {
         if raise {
@@ -2130,13 +2140,6 @@ pub(super) fn front_changed() {
         }
     }
 }
-
-/// Whether there is a widget off the taskbar.
-pub(super) fn any() -> bool {
-    ANY.load(std::sync::atomic::Ordering::Relaxed)
-}
-
-static ANY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Whether some widget off the taskbar is drawn many times a second now.
 pub(super) fn animating() -> bool {

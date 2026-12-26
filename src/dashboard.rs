@@ -1109,8 +1109,11 @@ fn deliver_statuses((from, list): StatusSnapshot) {
     let cds = COPYDATASTRUCT { dwData: COPY_STATUSES, cbData: bytes.len() as u32, lpData: bytes.as_ptr() as *mut c_void };
     for h in all {
         unsafe {
-            // A dashboard that hangs must not stall the taskbar: time out after 200 ms.
-            let _ = SendMessageTimeoutW(h, WM_COPYDATA, WPARAM(from), LPARAM(&cds as *const _ as isize), SMTO_ABORTIFHUNG, 200, None);
+            // On a thread of its own, so it may take its time: what a busy dashboard misses comes again only with the
+            // next read.
+            if SendMessageTimeoutW(h, WM_COPYDATA, WPARAM(from), LPARAM(&cds as *const _ as isize), SMTO_ABORTIFHUNG, 3000, None).0 == 0 {
+                crate::applog::line("the dashboard did not take the devices in time");
+            }
         }
     }
 }
@@ -4423,7 +4426,18 @@ pub fn run_standalone(args: &[String]) {
         SetTimer(Some(hwnd), TIMER_ANIM, 15, None);
         // Every device for the device bar (the taskbar program answers with WM_COPYDATA).
         if !with(|d| keyboard::tools(&d.status.key)).unwrap_or(false) {
-            send_to_taskbar(hwnd, COPY_HELLO, &[]);
+            // Asked again while the taskbar program is in the middle of something (it says 0): the devices came only with
+            // the next quick read then, up to ten seconds later.
+            let from = hwnd.0 as usize;
+            std::thread::spawn(move || {
+                for _ in 0..50 {
+                    let Some(main) = taskbar_window() else { return };
+                    if request_taskbar(main, HWND(from as *mut c_void), COPY_HELLO, &[]) == Some(1) {
+                        return;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+            });
         }
         with(|d| d.sync_device_settings(false));
         let mut msg = MSG::default();

@@ -4,7 +4,7 @@
 
 <p align="center">
 <b>Battery levels of your wireless mouse, headset, keyboard and controller, right on the Windows taskbar.</b><br>
-An ultra-lightweight Rust program: <b>about 1.5 MB of RAM</b> without add-ons.<br>
+An ultra-lightweight Rust program: <b>about 2 MB of RAM</b> without add-ons.<br>
 <sub>A recode of <a href="https://github.com/krisgfx9/Wireless-Device-Battery-Monitor">krisgfx9's C++ BatteryHub</a>, not the original: <a href="#authors">who made what</a>.</sub>
 </p>
 
@@ -20,8 +20,8 @@ An ultra-lightweight Rust program: <b>about 1.5 MB of RAM</b> without add-ons.<b
 
 <h3 align="center">
 <a href="../../releases/latest">⬇ Download</a> &nbsp;·&nbsp;
-<a href="https://ferloom.lol/batteryhub/">🌐 Website</a> &nbsp;·&nbsp;
-<a href="https://ferloom.lol/batteryhub/devices-list">🖱 Supported devices</a> &nbsp;·&nbsp;
+<a href="https://batteryhub.dev">🌐 Website</a> &nbsp;·&nbsp;
+<a href="https://batteryhub.dev/devices-list">🖱 Supported devices</a> &nbsp;·&nbsp;
 <a href="https://discord.gg/aVp2E7a9tb">💬 Discord</a>
 </h3>
 
@@ -175,7 +175,7 @@ Get **`BatteryHub-Taskbar-Setup-v3.1.exe`** (or the ARM64 one, see below) from t
 - **Start with Windows** and **automatic update check** switched on or off right from the menu.
 - **Check for updates** from the menu, with a SHA-256-verified download.
 - **23 languages** (English, বাংলা, Polski, Deutsch, Français, Español, Português (Brasil), Română, Italiano, Nederlands, Čeština, Magyar, Svenska, Русский, Українська, Türkçe, 日本語, 한국어, 简体中文, 繁體中文, Tiếng Việt, Bahasa Indonesia, ไทย), following the Windows display language or chosen in the menu, and **your own**: *Language → Create your own language...* writes a file with every text to translate (see [Your own language](#translations-create-your-own-language)).
-- **Small:** about 1.5 MB of RAM (Task Manager "Memory") and 1.3 s of CPU time per minute without add-ons ([measured](#resource-usage-vs-the-original)).
+- **Small:** about 2 MB of RAM (Task Manager "Memory") and 0.2 s of CPU time per minute without add-ons ([measured](#resource-usage-vs-the-original)).
 - **One copy only:** starting BatteryHub again while it runs does nothing.
 
 </details>
@@ -255,7 +255,7 @@ The hover card and the menu follow the taskbar theme (dark or light); the *Reque
 
 <a id="unsupported-devices"></a>
 
-**[See the full list on the website: ferloom.lol/batteryhub/devices-list](https://ferloom.lol/batteryhub/devices-list)**
+**[See the full list on the website: batteryhub.dev/devices-list](https://batteryhub.dev/devices-list)**
 
 Search it by name, brand or VID:PID. It also lists the devices that can't be supported for now, and why.
 
@@ -398,17 +398,17 @@ Both programs running **side by side on the same PC** (Windows 11 build 26300, x
 | Handles | 426 | 675 | **390** |
 | Program file | 6,413 KB | 6,413 KB | **4,201 KB** |
 
-**Version 3.1**, measured on 26 December 2026 on the same PC, without the C++ version beside it: the installed test build with all four add-ons on (loads, temperatures and two disks from *Components*, music, microphone, ping), sampled every 2 s for 2 minutes.
+**Version 3.1**, measured on 26 December 2026 on the same PC, without the C++ version beside it: the installed test build (170), sampled every 2 s for 2 minutes after 35 s to start. First with its add-ons off, then with all four on (loads, temperatures and two disks from *Components*, music with lyrics, microphone, ping), while a song played.
 
-| | **BatteryHub (Rust) 3.1**, four add-ons on |
-|---|---:|
-| **RAM in Task Manager**, median | **3.86 MB** |
-| RAM in Task Manager, average / max | 3.30 / 6.42 MB |
-| Private bytes (commit) | 13.4 MB |
-| CPU time per minute | **1.42 s** |
-| Of the whole processor | **0.20%** |
+| | **BatteryHub (Rust) 3.1**, add-ons off | **BatteryHub (Rust) 3.1**, four add-ons on, music playing |
+|---|---:|---:|
+| **RAM in Task Manager**, median | **2.18 MB** | 4.70 MB |
+| RAM in Task Manager, average / max | 2.07 / 2.55 MB | 4.54 / 5.31 MB |
+| Private bytes (commit) | 5.8 MB | 12.9 MB |
+| CPU time per minute | **0.22 s** | 1.47 s |
+| Of the whole processor | **0.03%** | 0.20% |
 
-The build before it, with the same settings, took 2.21 s a minute and 4.81 MB in a one-minute run: 3.1 keeps the settings in memory and no longer works out every widget's place anew against all the others each second. 3.1 without add-ons was not measured.
+3.1 needs less processor time than 3.0 and keeps a little more memory: it no longer hands memory back to Windows several times a second only to fetch it again, keeps the settings in memory, and redraws only what changed.
 
 The C++ version showed only the devices' batteries. Version 3.0 is heavier than 2.2 (0.44 MB and 0.44 s a minute on 30 November): it draws and moves the widgets itself on every monitor, and runs add-ons.
 
@@ -423,7 +423,7 @@ Since v2.0, on the same PC (a 12-thread processor):
 - The taskbar is checked far less after windows open and close: with a window opened and closed every 15 s, CPU time went from 1.06 s to 0.17 s a minute.
 - With the PC sensors on a nearly full taskbar, the widget could redraw itself in a loop (the code v2.0 shipped had it): reproduced at 58 s of CPU a minute, 0.55 s after the fix.
 
-What keeps it small: the taskbar is looked at only when it can have changed, and in one call; settings are cached; Bluetooth LE is listened to only while reading; the device list is cached and rescanned only when it changes; only Bluetooth device nodes are enumerated; the Xbox input APIs and WinHTTP are loaded only when needed; the release list and the automatic update check run in processes that end right after; memory over 0.7 MB is handed back at once; Windows' segment heap.
+What keeps it small: the taskbar is looked at only when it can have changed, and in one call; settings are cached; Bluetooth LE is listened to only while reading; the device list is cached and rescanned only when it changes; only Bluetooth device nodes are enumerated; the Xbox input APIs and WinHTTP are loaded only when needed; the release list and the automatic update check run in processes that end right after; memory that was needed only for a moment is handed back; Windows' segment heap.
 
 </details>
 
@@ -438,7 +438,7 @@ It sends nothing about you or your devices, only its own version number. These a
 - **Release list for the *Help* menu**: read from GitHub when BatteryHub starts, and again when you open the menu, normally at most once an hour.
 - **Updates and *Other versions...***: the version list, checksums and setups come from GitHub (`api.github.com`, `github.com` and GitHub's download servers). The update check at startup is off until you turn it on. GitHub sees your IP address, as with any download: [GitHub's privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
 - **CPU temperature** (in the Components add-on, off by default): switching it on installs the [PawnIO](https://pawnio.eu) driver with Microsoft's winget, unless you have it.
-- **Add-ons**: the official ones are downloaded from GitHub when you install them, and once after an update from 2.9 if you had the PC sensors on. With any installed, BatteryHub looks on GitHub for newer ones when it starts (*Update add-ons when BatteryHub starts*). The Music add-on has two switches that go online, both off until you turn them on. *Show song lyrics* sends the title, artist and length to [lrclib.net](https://lrclib.net). *Sharper covers in full screen* sends the title and artist to Apple's iTunes search, only when the player gives a small cover. An unofficial add-on is a program of its own and may use the internet: its page says so if its author declared it.
+- **Add-ons**: the official ones are downloaded from GitHub when you install them, and once after an update from 2.9 if you had the PC sensors on. With any installed, BatteryHub looks on GitHub for newer ones when it starts (*Update add-ons when BatteryHub starts*). The Music add-on has two switches that go online, both off until you turn them on. *Show song lyrics* sends the title, artist and length to [lrclib.net](https://lrclib.net). *Sharper covers* sends the title and artist to Apple's iTunes search, only when the player gives a small cover. An unofficial add-on is a program of its own and may use the internet: its page says so if its author declared it.
 - **Ping** (an add-on, only when you install it): it pings the servers on its list, at first Cloudflare's 1.1.1.1, Google's 8.8.8.8 and Quad9's 9.9.9.9, every second or as you choose.
 - **Links in the menu** (GitHub, Discord, tip page, speed test) open in your browser. A device request is only copied; you post it yourself.
 

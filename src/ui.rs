@@ -1043,16 +1043,62 @@ impl ModernMenu {
     }
 }
 
-/// WH_CALLWNDPROC hook: a menu window being created gets Windows 11's rounded corners.
+/// Where a submenu goes so that the open menus keep to one side: Windows opens each at the right
+/// again, over the menu it came from, once one had to open at the left. None: it is well placed, or
+/// there is no room at the left.
+fn same_side(from: &RECT, parent: &RECT, new: &RECT, edge: i32) -> Option<i32> {
+    let overlap = parent.right - from.left;
+    let x = parent.left - (new.right - new.left) + overlap;
+    (parent.left < from.left && new.left > parent.left && x >= edge).then_some(x)
+}
+
+/// A menu window was just placed: it is moved to the side its parents went to.
+unsafe fn keep_menu_side(hwnd: HWND) {
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, IsWindowVisible, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos};
+    thread_local!(static OPEN: std::cell::RefCell<Vec<isize>> = const { std::cell::RefCell::new(Vec::new()) });
+    let parents = OPEN.with(|o| {
+        let mut o = o.borrow_mut();
+        o.retain(|h| *h != hwnd.0 as isize && unsafe { IsWindowVisible(HWND(*h as *mut _)) }.as_bool());
+        o.push(hwnd.0 as isize);
+        o[..o.len() - 1].to_vec()
+    });
+    let [.., from, parent] = parents[..] else { return };
+    unsafe {
+        let rect = |h: HWND| {
+            let mut r = RECT::default();
+            GetWindowRect(h, &mut r).map(|_| r)
+        };
+        let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let (Ok(from), Ok(parent), Ok(new), true) = (
+            rect(HWND(from as *mut _)),
+            rect(HWND(parent as *mut _)),
+            rect(hwnd),
+            GetMonitorInfoW(MonitorFromWindow(HWND(parent as *mut _), MONITOR_DEFAULTTONEAREST), &mut mi).as_bool(),
+        ) else {
+            return;
+        };
+        if let Some(x) = same_side(&from, &parent, &new, mi.rcMonitor.left) {
+            let _ = SetWindowPos(hwnd, None, x, new.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    }
+}
+
+/// WH_CALLWNDPROC hook: a menu window being created gets Windows 11's rounded corners, one being
+/// shown keeps to the side of the menus before it.
 unsafe extern "system" fn round_menu_windows(code: i32, wp: WPARAM, lp: LPARAM) -> windows::Win32::Foundation::LRESULT {
-    use windows::Win32::UI::WindowsAndMessaging::{CWPSTRUCT, CallNextHookEx, GetClassNameW, HHOOK, WM_CREATE};
+    use windows::Win32::UI::WindowsAndMessaging::{CWPSTRUCT, CallNextHookEx, GetClassNameW, HHOOK, SWP_SHOWWINDOW, WINDOWPOS, WM_CREATE, WM_WINDOWPOSCHANGED};
     unsafe {
         if code >= 0 {
             let m = &*(lp.0 as *const CWPSTRUCT);
-            if m.message == WM_CREATE {
+            let shown = m.message == WM_WINDOWPOSCHANGED && (*(m.lParam.0 as *const WINDOWPOS)).flags.contains(SWP_SHOWWINDOW);
+            if m.message == WM_CREATE || shown {
                 let mut class = [0u16; 16];
                 let n = GetClassNameW(m.hwnd, &mut class) as usize;
-                if &class[..n] == "#32768".encode_utf16().collect::<Vec<u16>>().as_slice() {
+                let menu = &class[..n] == "#32768".encode_utf16().collect::<Vec<u16>>().as_slice();
+                if menu && shown {
+                    keep_menu_side(m.hwnd);
+                } else if menu {
                     let round: i32 = 2; // DWMWCP_ROUND
                     let _ = windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(
                         m.hwnd,

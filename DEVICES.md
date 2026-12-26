@@ -1,6 +1,6 @@
 # Device lists
 
-The website shows these lists with a search: **<https://ferloom.lol/batteryhub/devices-list>**. It is built from this file at every release; add a device here.
+The website shows these lists with a search: **<https://batteryhub.dev/devices-list>**. It is built from this file at every release; add a device here.
 
 ## Supported devices
 

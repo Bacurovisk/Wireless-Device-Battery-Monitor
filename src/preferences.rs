@@ -518,7 +518,7 @@ impl Dash {
                 S1XRR => w!("https://github.com/s1xrr"),
                 NER0NCH => w!("https://github.com/ner0nch"),
                 KIMBERLY => w!("https://github.com/KimberlyWay"),
-                SITE => w!("https://ferloom.lol/batteryhub/"),
+                SITE => w!("https://batteryhub.dev/"),
                 SUPPORT => w!("https://ferloom.lol/donate"),
                 _ => w!("https://discord.gg/aVp2E7a9tb"),
             };
@@ -1066,7 +1066,7 @@ impl Dash {
         b.rrect(x as f32 + 16.0 * s, y as f32 + 14.0 * s, 44.0 * s, 44.0 * s, 12.0 * s, t.hot, 1.0);
         draw_outline(b, &CHARGING_BATTERY_ICON, x as f32 + 26.0 * s, y as f32 + 24.0 * s, 24.0 * s, 2.0, t.on_accent);
         b.text(&tr("Go to the BatteryHub website"), name_f, t.text, rect(x + px(76.0), y + px(13.0), width - px(126.0), px(24.0)), DT_LEFT | line);
-        b.text("ferloom.lol/batteryhub", role_f, t.hot, rect(x + px(76.0), y + px(37.0), width - px(126.0), px(20.0)), DT_LEFT | line);
+        b.text("batteryhub.dev", role_f, t.hot, rect(x + px(76.0), y + px(37.0), width - px(126.0), px(20.0)), DT_LEFT | line);
         b.text("\u{2197}", letter, t.hot, rect(x + width - px(50.0), y, px(34.0), px(72.0)), DT_CENTER | line);
         self.hits.add(rect(x, y, width, px(72.0)), SITE);
         y += px(82.0);

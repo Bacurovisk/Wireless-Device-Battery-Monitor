@@ -159,15 +159,8 @@ const TIMER_NOISE: usize = 34;
 const TIMER_EXIT: usize = 36;
 /// The first read of the batteries: once the widget is on screen, not in the same moment.
 const TIMER_FIRST_POLL: usize = 37;
-/// Private memory the widget may keep resident; more is handed back to Windows at the next look.
+/// Private memory the widget may always keep resident.
 const KEEP_RESIDENT: usize = 1280 * 1024;
-/// The same while a widget off the taskbar is animated, looked at every two seconds: what it does
-/// not draw with goes, and the rest comes back too seldom to cost anything.
-const KEEP_DRAWING: usize = 3 << 20;
-/// Not more often: memory handed back and used again at once costs page faults and CPU spikes
-/// (every 10 ms about 12,000 faults a second). With this and `KEEP_RESIDENT` the figure stays
-/// around 1 MB, with short peaks near 3 MB.
-const MEMORY_LOOK: std::time::Duration = std::time::Duration::from_millis(200);
 const CHARGE_FRAME_MS: u32 = 40;
 /// Length of the show / hide animation of the connection badges.
 const BADGE_MS: f32 = 220.0;
@@ -569,8 +562,8 @@ const DISCORD_URL: &str = "https://discord.gg/aVp2E7a9tb";
 /// "BatteryHub is free and will stay free": opens the page for a tip.
 const ID_HELP_FREE: usize = 208;
 const SUPPORT_URL: &str = "https://ferloom.lol/donate";
-const SITE_URL: &str = "https://ferloom.lol/batteryhub";
-const DEVICES_URL: &str = "https://ferloom.lol/batteryhub/devices-list";
+const SITE_URL: &str = "https://batteryhub.dev";
+const DEVICES_URL: &str = "https://batteryhub.dev/devices-list";
 /// The settings' links to those two.
 const ID_SITE: usize = 61_088;
 const ID_SITE_DEVICES: usize = 61_089;
@@ -1163,6 +1156,8 @@ struct View {
     presence: HashMap<String, Presence>,
     /// It has nothing to show: it is on its way out or hidden, and takes no room from the others.
     gone: bool,
+    /// A value in it was on its way in the last render.
+    moving: bool,
 }
 
 /// Where a widget sits on its taskbar and in which order it shows the devices.
@@ -1557,19 +1552,21 @@ struct Blit {
     bits: *mut u32,
     w: i32,
     h: i32,
+    /// How wide the empty margin in it is.
+    margin: i32,
 }
 
 impl Blit {
-    unsafe fn new(screen: HDC, w: i32, h: i32) -> Option<Self> {
+    unsafe fn new(w: i32, h: i32) -> Option<Self> {
         unsafe {
-            let dc = CreateCompatibleDC(Some(screen));
+            let dc = CreateCompatibleDC(None);
             let bmi = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, biCompression: BI_RGB.0, ..Default::default() }, ..Default::default() };
             let mut bits: *mut c_void = std::ptr::null_mut();
             let Ok(bmp) = CreateDIBSection(Some(dc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0) else {
                 let _ = DeleteDC(dc);
                 return None;
             };
-            Some(Self { dc, bmp, old: SelectObject(dc, HGDIOBJ(bmp.0)), bits: bits.cast(), w, h })
+            Some(Self { dc, bmp, old: SelectObject(dc, HGDIOBJ(bmp.0)), bits: bits.cast(), w, h, margin: -1 })
         }
     }
 }
@@ -1592,9 +1589,10 @@ thread_local! {
     static SPARE: RefCell<Vec<Vec<u32>>> = const { RefCell::new(Vec::new()) };
 }
 
-/// The part of a picture `w` px wide that differs between `old` and `new`; None: nothing does.
-fn changed_part(old: &[u32], new: &[u32], w: usize) -> Option<RECT> {
-    let rows = || old.chunks_exact(w).zip(new.chunks_exact(w));
+/// The part of a picture `w` px wide that differs between `old`, whose rows are `stride` apart, and
+/// `new`; None: nothing does.
+fn changed_part(old: &[u32], stride: usize, new: &[u32], w: usize) -> Option<RECT> {
+    let rows = || old.chunks(stride).map(|row| &row[..w]).zip(new.chunks_exact(w));
     let top = rows().position(|(a, b)| a != b)?;
     let bottom = rows().rposition(|(a, b)| a != b)? + 1;
     let (mut left, mut right) = (w, 0);
@@ -1635,7 +1633,7 @@ fn give_back(v: Vec<u32>) {
     if float::animating() && v.capacity() >= 4096 {
         SPARE.with_borrow_mut(|all| {
             // As many as one frame takes; more would only lie there.
-            if all.len() >= 6 {
+            if all.len() >= 3 {
                 all.remove(0);
             }
             all.push(v);
@@ -3143,8 +3141,13 @@ impl App {
         let mut popped = false;
         let mut leaving: Vec<HWND> = Vec::new();
         // A widget switched off in "My taskbar" has nothing to show, so it pops out and stays out.
-        let lists: Vec<(HWND, HWND, Vec<DeviceStatus>)> = self.sensor_strips.iter().map(|&(bar, strip)| (bar, strip, if float::switched_off(self, strip) { Vec::new() } else { self.sensor_list_of(strip) })).collect();
-        self.number_alike(lists.iter().flat_map(|l| &l.2));
+        // Of a frame of values on their way only the widgets of those, and once more when they are there.
+        let some = self.level_frame && self.only_sensors_moving();
+        let still = |strip: HWND| some && self.view(strip).is_some_and(|v| !v.moving && v.presence.is_empty() && v.slides.is_empty() && !v.shown.iter().any(|s| self.on_its_way(&s.0)));
+        let lists: Vec<(HWND, HWND, Vec<DeviceStatus>)> = self.sensor_strips.iter().filter(|m| !still(m.1)).map(|&(bar, strip)| (bar, strip, if float::switched_off(self, strip) { Vec::new() } else { self.sensor_list_of(strip) })).collect();
+        if !some {
+            self.number_alike(lists.iter().flat_map(|l| &l.2));
+        }
         for (bar, strip, list) in lists {
             let want = list.into_iter().map(|d| (d.key.clone(), Some(d))).collect::<Vec<_>>();
             let key = strip.0 as isize;
@@ -3203,6 +3206,7 @@ impl App {
                 self.room_again();
             }
             let same = shown == v.px;
+            v.moving = v.shown.iter().any(|s| self.on_its_way(&s.0));
             self.views.insert(key, v);
             // A new size: its placement gives it the image together with its new place.
             if !resized && !self.popping(strip) {
@@ -3491,6 +3495,13 @@ impl App {
     fn levels_changing(&self) -> bool {
         let now = Instant::now();
         self.digits.values().any(|c| c.going(now)) || self.rings.values().any(|c| c.going(now))
+    }
+
+    /// The level or a ring of `key` is.
+    fn on_its_way(&self, key: &str) -> bool {
+        let now = Instant::now();
+        let its = |k: &str| k.strip_prefix(key).is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '#']));
+        self.digits.iter().any(|(k, c)| c.going(now) && its(k)) || self.rings.iter().any(|(k, c)| c.going(now) && its(k))
     }
 
     /// No device's level or ring is on its way.
@@ -5473,7 +5484,7 @@ impl App {
     fn refresh(&self, strip: HWND) {
         let Some(v) = self.view(strip) else { return };
         let px = if strip == self.hovered && v.lit.len() == v.px.len() { &v.lit } else { &v.px };
-        self.push_alpha(strip, px, v.size, None, 254);
+        self.push_alpha(strip, px, v.size, 0, None, 254);
         self.push(strip);
     }
 
@@ -5489,17 +5500,18 @@ impl App {
     /// Like push_px, and moves the window to `at` (screen) in the same step: a copy that changes
     /// size and place shows the new image in the new place at once, never for a frame in between.
     fn push_px_at(&self, strip: HWND, px: &[u32], size: SIZE, at: Option<POINT>) {
-        self.push_alpha(strip, px, size, at, 255);
+        self.push_alpha(strip, px, size, 0, at, 255);
     }
 
-    /// push_px_at at the window opacity `alpha`.
-    fn push_alpha(&self, strip: HWND, px: &[u32], size: SIZE, at: Option<POINT>, alpha: u8) {
-        let (w, h) = (size.cx, size.cy);
-        if strip.0.is_null() || px.len() != (w * h) as usize {
+    /// push_px_at at the window opacity `alpha`, with an empty margin of `m` px around the picture.
+    fn push_alpha(&self, strip: HWND, px: &[u32], inner: SIZE, m: i32, at: Option<POINT>, alpha: u8) {
+        if strip.0.is_null() || inner.cx <= 0 || inner.cy <= 0 || px.len() != (inner.cx * inner.cy) as usize {
             return;
         }
+        let size = SIZE { cx: inner.cx + 2 * m, cy: inner.cy + 2 * m };
+        let (w, h, row) = (size.cx, size.cy, inner.cx as usize);
+        let first = (m * w + m) as usize;
         unsafe {
-            let screen = GetDC(None);
             SURFACES.with_borrow_mut(|all| {
                 let id = strip.0 as isize;
                 let kept = all.iter().position(|k| k.0 == id).map(|i| all.remove(i)).filter(|k| (k.3.w, k.3.h) == (w, h));
@@ -5507,9 +5519,9 @@ impl App {
                 let mut part = None;
                 let surface = match kept {
                     Some((_, before, there, k)) => {
-                        let bits = std::slice::from_raw_parts_mut(k.bits, px.len());
-                        if before == alpha && there == at {
-                            part = changed_part(bits, px, w as usize);
+                        let bits = std::slice::from_raw_parts(k.bits, (w * h) as usize);
+                        if before == alpha && there == at && k.margin == m {
+                            part = changed_part(&bits[first..], w as usize, px, row);
                             if part.is_none() {
                                 all.push((id, alpha, at, k));
                                 return;
@@ -5517,15 +5529,23 @@ impl App {
                         }
                         Some(k)
                     }
-                    None => Blit::new(screen, w, h),
+                    None => Blit::new(w, h),
                 };
-                let Some(k) = surface else { return };
-                std::ptr::copy_nonoverlapping(px.as_ptr(), k.bits, px.len());
+                let Some(mut k) = surface else { return };
+                let bits = std::slice::from_raw_parts_mut(k.bits, (w * h) as usize);
+                if m > 0 && k.margin != m {
+                    bits.fill(0);
+                }
+                k.margin = m;
+                let (from, to) = part.map_or((0, inner.cy as usize), |p| (p.top as usize, p.bottom as usize));
+                for y in from..to {
+                    bits[first + y * w as usize..][..row].copy_from_slice(&px[y * row..][..row]);
+                }
+                let part = part.map(|p| RECT { left: p.left + m, top: p.top + m, right: p.right + m, bottom: p.bottom + m });
                 let src = POINT::default();
                 let bf = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: alpha, AlphaFormat: AC_SRC_ALPHA as u8 };
                 let info = UPDATELAYEREDWINDOWINFO {
                     cbSize: size_of::<UPDATELAYEREDWINDOWINFO>() as u32,
-                    hdcDst: screen,
                     pptDst: at.as_ref().map_or(std::ptr::null(), |p| p),
                     psize: &size,
                     hdcSrc: k.dc,
@@ -5547,7 +5567,6 @@ impl App {
                     all.push((id, alpha, at, k));
                 }
             });
-            ReleaseDC(None, screen);
         }
     }
 
@@ -10058,30 +10077,49 @@ fn private_resident() -> Option<usize> {
     unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), (&raw mut m).cast(), m.cb) }.as_bool().then_some(m.PrivateWorkingSetSize)
 }
 
-/// Keeps the memory in use low from the first moment, on a thread of its own so that it also does
-/// while the others are busy: whatever a read, a redraw or the start needed goes back to Windows
-/// within a moment (a page used again comes back from its standby list, without the disk). Where the
+/// Keeps the memory in use low, on a thread of its own so that it also does while the others are
+/// busy: what a read, a redraw or the start needed goes back to Windows once, and what comes back by
+/// itself in the next two seconds is what the program needs now. That it keeps: handed back again and
+/// again it only came back page by page, thousands a second. Learned anew every 20 seconds. Where the
 /// figure is not counted, everything is handed back every ten seconds.
 fn watch_memory() {
-    let _ = std::thread::Builder::new().name("memory".into()).stack_size(64 * 1024).spawn(|| loop {
-        match private_resident() {
-            Some(bytes) => {
-                // A widget that is drawn all the time needs its pages: taken away they come back one by
-                // one at the next frame, which cost more than drawing it.
-                let drawing = float::animating();
-                if bytes > if drawing { KEEP_DRAWING } else { KEEP_RESIDENT } {
+    let _ = std::thread::Builder::new().name("memory".into()).stack_size(64 * 1024).spawn(|| {
+        let (mut enough, mut before, mut learned) = (KEEP_RESIDENT, KEEP_RESIDENT, Instant::now());
+        loop {
+            match private_resident() {
+                Some(bytes) => {
+                    if bytes > enough || bytes > KEEP_RESIDENT && learned.elapsed().as_secs() >= 20 {
+                        trim_memory();
+                        std::thread::sleep(Duration::from_secs(2));
+                        let used = private_resident().unwrap_or(KEEP_RESIDENT);
+                        enough = may_keep(used, before);
+                        before = used;
+                        learned = Instant::now();
+                    }
+                    std::thread::sleep(Duration::from_secs(1));
+                }
+                None => {
+                    std::thread::sleep(Duration::from_secs(10));
                     trim_memory();
                 }
-                // One that stands still is looked at four times a second all the same.
-                let wait = if drawing { 10 } else if float::any() { 10 } else { 1 };
-                std::thread::sleep(MEMORY_LOOK * wait);
-            }
-            None => {
-                std::thread::sleep(std::time::Duration::from_secs(10));
-                trim_memory();
             }
         }
     });
+}
+
+/// What may stay resident when `used` came back by itself, and `before` the time before: the less
+/// of the two, so that what one busy moment took is not kept.
+fn may_keep(used: usize, before: usize) -> usize {
+    let used = used.min(before);
+    (used + used / 4).max(KEEP_RESIDENT)
+}
+
+#[cfg(test)]
+#[test]
+fn memory_in_use_is_not_handed_back_again_and_again() {
+    assert_eq!(may_keep(100, 5 << 20), KEEP_RESIDENT);
+    assert_eq!(may_keep(8 << 20, 4 << 20), 5 << 20);
+    assert_eq!(may_keep(8 << 20, 8 << 20), 10 << 20);
 }
 
 /// Battery refresh interval in minutes (menu choice, default 1 minute).
@@ -14562,8 +14600,9 @@ extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
                         with_app(|a| float::command(a, text));
                     }
                 } else if cds.dwData == batteryhub::dashboard::COPY_HELLO {
-                    // A dashboard just opened: it gets every device right away (its device bar).
-                    with_app(|a| a.send_to_dashboards());
+                    // A dashboard just opened: it gets every device right away (its device bar), or asks again when
+                    // this message came in the middle of other work.
+                    return LRESULT(with_app(|a| a.send_to_dashboards()).is_some() as isize);
                 }
                 LRESULT(1)
             }
@@ -16247,14 +16286,19 @@ mod tests {
     #[test]
     fn only_the_changed_part_is_sent() {
         let old = vec![0u32; 5 * 4];
-        assert_eq!(changed_part(&old, &old, 5), None);
+        assert_eq!(changed_part(&old, 5, &old, 5), None);
         let mut new = old.clone();
         new[5 + 3] = 1;
         new[2 * 5 + 1] = 1;
-        assert_eq!(changed_part(&old, &new, 5), Some(RECT { left: 1, top: 1, right: 4, bottom: 3 }));
+        assert_eq!(changed_part(&old, 5, &new, 5), Some(RECT { left: 1, top: 1, right: 4, bottom: 3 }));
         new[0] = 1;
         new[19] = 1;
-        assert_eq!(changed_part(&old, &new, 5), Some(RECT { left: 0, top: 0, right: 5, bottom: 4 }));
+        assert_eq!(changed_part(&old, 5, &new, 5), Some(RECT { left: 0, top: 0, right: 5, bottom: 4 }));
+        // In a surface with a margin of 1 px: seen without its margin, whose pixels do not count.
+        let mut kept = vec![9u32; 7 * 6];
+        (0..4).for_each(|y| kept[7 * (y + 1) + 1..][..5].copy_from_slice(&old[y * 5..][..5]));
+        assert_eq!(changed_part(&kept[7 + 1..], 7, &old, 5), None);
+        assert_eq!(changed_part(&kept[7 + 1..], 7, &new, 5), Some(RECT { left: 0, top: 0, right: 5, bottom: 4 }));
     }
 
     #[test]

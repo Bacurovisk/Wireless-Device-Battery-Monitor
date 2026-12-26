@@ -18,6 +18,7 @@ Fixes for what you reported after 3.0, new devices and what you asked for. Thank
 
 ### Fixed
 
+- **The dashboard** has your devices at once; opened at the wrong moment it could stay empty for up to ten seconds.
 - **Windows 10: a widget can stand on the left again**, beside Start and search, also when the icons are centred with an empty toolbar.
 - **A taskbar that hides automatically:** the widgets no longer slide sideways or pile up when it comes up (#1365).
 - **GPU load** was far too low on some NVIDIA cards, e.g. RTX 50, as the 3D work was missing (#1362, #1192).
@@ -45,6 +46,7 @@ Fixes for what you reported after 3.0, new devices and what you asked for. Thank
 
 ### Added
 
+- **Sharper covers** in the *Music* add-on now work on the large cards too, not only in full screen.
 - **A dashed line in the charts** across the time when nothing was measured.
 - **Choose the install folder:** *Change folder...* in the setup, or `/DIR=D:\Apps` on the command line (#1291). An installed BatteryHub stays where it is when it updates.
 - **Don't read this device:** a switch at the bottom of the device's settings that makes BatteryHub leave it alone, e.g. a keyboard that wakes up or drops keys each time it is asked (#1151). It works for a receiver, a cable and Bluetooth. *Settings* → *My devices* lists what is turned off, to bring it back with one click.
@@ -53,7 +55,7 @@ Fixes for what you reported after 3.0, new devices and what you asked for. Thank
 - **Disk temperature** in the *Components* add-on, for the same disks, off until you switch it on. Windows is asked for it, so it needs no driver and no administrator rights; a sleeping disk is left asleep.
 - **Temperatures say whose they are:** a large thermometer with the processor, the graphics card or the disk (with its number) cut into its corner, the same in every style, instead of an icon with a number in it.
 - **My taskbar** lists each disk, and any other widget an add-on has several of, in a row of its own, to switch and move by itself.
-- **Less work each second:** the settings are read once and kept in memory until Windows reports a change of them, and placing many widgets costs far less.
+- **Less work each second:** the settings are read once and kept in memory until Windows reports a change of them, and placing many widgets costs far less. A new reading redraws only its own widget, moving music and lyrics copy fewer pictures, and memory is no longer handed back to Windows several times a second only to come back.
 - **Rings of the add-ons' widgets** (temperatures, ping) go round to a new value and over to red smoothly, like those of the batteries.
 - **Icon only** is now the icon alone for the add-ons' readings too.
 - **Show temperatures and percentages (add-ons only):** a switch of its own beside *Show battery percentage*. In rings and *Icon only* both start switched off.
@@ -86,8 +88,8 @@ Read as their owners' captures or other open projects describe. Most were not tr
 
 ### Changed
 
-- **A shorter right-click menu:** *Devices*, *Widgets*, *Add-ons* and *Refresh* open to the side, so it no longer grows with every device, disk and add-on.
-- **The website** has a button in the settings, under Discord.
+- **A shorter right-click menu:** *Devices*, *Widgets*, *Add-ons* and *Refresh* open to the side, so it no longer grows with every device, disk and add-on. Near the edge of the screen its submenus all open to the same side, not over each other.
+- **The website** is now [batteryhub.dev](https://batteryhub.dev), with a button in the settings, under Discord.
 - **Animations** are always on; their switch in *Appearance* is gone.
 
 ## New in v3.0
