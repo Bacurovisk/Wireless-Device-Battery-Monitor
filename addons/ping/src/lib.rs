@@ -118,11 +118,12 @@ const MANIFEST: &str = r#"{
  "name":"Ping","description":"Ping of your servers, with a bar for every answer","icon":"E9D9",
  "offers":{"settings":true,"shortcuts":false,"scroll":false,"show":true,"position":true,"lock":true,"hover":true,"click":false,"network":true},
  "settings":[
+  {"kind":"button","key":"servers","glyph":"E774","name":"Servers..."},
   {"kind":"cycle","key":"Each","glyph":"E90E","name":"On the taskbar","values":[0,1],"names":["The slowest","Each server"],"default":0},
   {"kind":"cycle","key":"PingEvery","glyph":"E916","name":"Ping every","values":[1,2,5,10],"suffix":" s","default":1},
   {"kind":"cycle","key":"Slow","glyph":"E7BA","name":"Slow from","values":[30,50,80,100,150],"suffix":" ms","default":100},
   {"kind":"toggle","key":"Red","glyph":"E790","name":"Red when slow","default":1}],
- "note":"The list of servers is in the menu: right-click a widget, Ping, Servers...",
+ "note":"Up to 8 servers. One always stays on.",
  "widgets":[{"key":"ping","name":"Ping","glyph":"E9D9","card":"sys:ping"}]}"#;
 
 /// What BatteryHub lists of this add-on (see src/addons/widget.rs).

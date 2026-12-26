@@ -381,6 +381,7 @@ impl Dash {
                         let now = several(id, &set.key);
                         Control::Value(addons::choices(id).into_iter().filter(|c| now.contains(&c.id)).map(|c| c.name).collect::<Vec<_>>().join(", "))
                     }
+                    "button" => Control::Open,
                     "cycle" => Control::Value(set.shown(addons::setting(id, &set.key, set.default))),
                     _ => Control::Value(key_name(addons::scroll_choice(id, &set.key, set.default))),
                 };
@@ -872,6 +873,7 @@ pub(super) fn click(hwnd: HWND, id: u32) {
                 match set.kind.as_str() {
                     "toggle" => kept(addons::set_option(&id, &set.key, !addons::option(&id, &set.key, set.default != 0))),
                     "cycle" | "wheel" | "several" => choose(i),
+                    "button" => kept(addons::store::press(&id, &set.key)),
                     _ => {}
                 }
                 // What it changed can change where its widgets stand.

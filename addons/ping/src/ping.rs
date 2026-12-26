@@ -18,9 +18,19 @@ const KEPT: usize = 300;
 /// So many servers there can be.
 pub const MOST: usize = 8;
 const FIRST: &str = "1.1.1.1\tCloudflare\t8.8.8.8\tGoogle\t9.9.9.9\tQuad9";
-/// What the list is kept as when the user has emptied it: nothing at all would be `FIRST` again.
+/// An emptied list was kept as this once; now one server always stays.
 const NONE: &str = "-";
+/// Before the address of a server that is switched off.
+const OFF: char = '!';
 const SETTING: &str = "Servers";
+
+/// A line of the list.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entry {
+    pub host: String,
+    pub name: String,
+    pub on: bool,
+}
 
 pub struct Server {
     pub host: String,
@@ -99,30 +109,47 @@ pub fn servers() -> Vec<Arc<Server>> {
 }
 
 /// "address<TAB>name" of each, one after the other.
-fn parse(text: &str) -> Vec<(String, String)> {
+fn parse(text: &str) -> Vec<Entry> {
     let parts: Vec<&str> = text.split('\t').map(str::trim).collect();
-    parts.chunks(2).map(|p| (host(p[0]), p.get(1).copied().unwrap_or_default().to_owned())).filter(|s| !s.0.is_empty() && s.0 != NONE).take(MOST).collect()
+    let line = |p: &[&str]| Entry { host: host(p[0]), name: p.get(1).copied().unwrap_or_default().to_owned(), on: !p[0].starts_with(OFF) };
+    parts.chunks(2).map(line).filter(|s| !s.host.is_empty() && s.host != NONE).take(MOST).collect()
 }
 
-pub fn list() -> Vec<(String, String)> {
-    let kept = shared::setting(SETTING);
-    parse(if kept.is_empty() { FIRST } else { &kept })
+/// The list as it was kept: never empty, and never without a server that is on.
+fn whole(kept: &str) -> Vec<Entry> {
+    let mut list = parse(kept);
+    if list.is_empty() {
+        list = parse(FIRST);
+    }
+    if !list.iter().any(|s| s.on) {
+        list[0].on = true;
+    }
+    list
 }
 
-pub fn keep(list: &[(String, String)]) {
-    if parse(&written(list)) != self::list() {
+pub fn list() -> Vec<Entry> {
+    whole(&shared::setting(SETTING))
+}
+
+/// How many of these lines are pinged.
+pub fn active(list: &[Entry]) -> usize {
+    list.iter().filter(|s| s.on && !host(&s.host).is_empty()).count()
+}
+
+pub fn keep(list: &[Entry]) {
+    if active(list) > 0 && parse(&written(list)) != self::list() {
         shared::keep(SETTING, &written(list));
     }
 }
 
-fn written(list: &[(String, String)]) -> String {
-    let text = list.iter().filter(|s| !host(&s.0).is_empty()).map(|s| format!("{}\t{}", host(&s.0), s.1.replace(['\t', '\r', '\n'], " ").trim())).collect::<Vec<_>>().join("\t");
-    if text.is_empty() { NONE.to_owned() } else { text }
+fn written(list: &[Entry]) -> String {
+    let off = |s: &Entry| if s.on { String::new() } else { OFF.to_string() };
+    list.iter().filter(|s| !host(&s.host).is_empty()).map(|s| format!("{}{}\t{}", off(s), host(&s.host), s.name.replace(['\t', '\r', '\n'], " ").trim())).collect::<Vec<_>>().join("\t")
 }
 
 /// The address alone, also of a pasted link or one with a port.
 fn host(text: &str) -> String {
-    let t = text.trim();
+    let t = text.trim().trim_start_matches(OFF);
     let t = t.split_once("://").map_or(t, |t| t.1);
     let t = t.split(['/', '?', '#', ' ', '\t']).next().unwrap_or_default();
     // More than one colon: IPv6.
@@ -138,7 +165,7 @@ pub fn follow() {
     }
     let mut old = std::mem::take(&mut all.1);
     all.0 = text;
-    for (host, name) in list() {
+    for Entry { host, name, .. } in list().into_iter().filter(|s| s.on) {
         let name = if name.is_empty() { host.clone() } else { name };
         let kept = old.iter().position(|s| s.host == host).map(|i| old.swap_remove(i));
         all.1.push(match kept {
@@ -231,15 +258,24 @@ mod tests {
 
     #[test]
     fn the_list_comes_back_as_it_was_kept() {
-        let own = |a: &str, n: &str| (a.to_owned(), n.to_owned());
+        let own = |a: &str, n: &str| Entry { host: a.to_owned(), name: n.to_owned(), on: true };
         assert_eq!(parse(FIRST).len(), 3);
         let list = vec![own("1.1.1.1", ""), own("example.com", "My = server"), own("::1", "x")];
         assert_eq!(parse(&written(&list)), list);
         // Without an address it is no server; a tab in a name does not make two of it.
         assert_eq!(parse(&written(&[own(" ", "x"), own("a.b", "c\td")])), [own("a.b", "c d")]);
-        // An emptied list stays empty.
-        assert!(!written(&[]).is_empty() && parse(&written(&[])).is_empty());
+        // One that is switched off stays on the list, with its name.
+        let two = vec![own("a.b", "n"), Entry { on: false, ..own("c.d", "off") }];
+        assert_eq!((parse(&written(&two)), active(&two)), (two.clone(), 1));
         assert_eq!(parse(&written(&vec![own("a.b", "n"); 20])).len(), MOST);
+    }
+
+    #[test]
+    fn one_server_is_always_pinged() {
+        assert_eq!(whole(""), parse(FIRST));
+        assert_eq!(whole(NONE), parse(FIRST));
+        assert_eq!(whole("!a.b\tn\t!c.d\tm").iter().map(|s| s.on).collect::<Vec<_>>(), [true, false]);
+        assert_eq!(active(&whole("a.b\tn\t!c.d\tm")), 1);
     }
 
     #[test]

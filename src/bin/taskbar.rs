@@ -11261,6 +11261,7 @@ unsafe fn show_menu_once(
                 for (k, set) in manifest.iter().flat_map(|m| m.settings.iter()).enumerate().filter(|(k, s)| *k < 16 && !["choose", "several"].contains(&s.kind.as_str())) {
                     let (text, on) = match set.kind.as_str() {
                         "toggle" => (tr(&set.name), addons::option(&id, &set.key, set.default != 0)),
+                        "button" => (tr(&set.name), false),
                         "cycle" => (format!("{}: {}", tr(&set.name), set.shown(addons::setting(&id, &set.key, set.default))), false),
                         _ => (format!("{}: {}", tr(&set.name), ["Off", "Ctrl", "Shift", "Alt"][addons::scroll_choice(&id, &set.key, set.default) as usize]), false),
                     };
@@ -11804,6 +11805,7 @@ unsafe fn show_menu_once(
                                     addons::set_setting(&addon, &set.key, v);
                                 }
                             }
+                            "button" => drop(addons::store::press(&addon, &set.key)),
                             "wheel" => drop(addons::set_setting(&addon, &set.key, (addons::scroll_choice(&addon, &set.key, set.default) + 1) % 4)),
                             _ => {}
                         }

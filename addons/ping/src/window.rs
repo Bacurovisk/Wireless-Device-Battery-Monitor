@@ -1,8 +1,9 @@
 //! The list of servers, to change it: a small window in Windows' light or dark theme, a line for
-//! each of the eight there can be. What is typed is kept when a field is left and on closing; a
-//! line without an address is no server.
+//! each of the eight there can be, with a box that switches it on and off and a button that removes
+//! it. What is typed is kept when a field is left and on closing; a line without an address is no
+//! server. The last one that is on can be neither switched off nor removed.
 use crate::draw::make_font;
-use crate::ping;
+use crate::ping::{self, Entry};
 use crate::words::tr;
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
@@ -12,7 +13,8 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow};
-use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+use windows::Win32::UI::Controls::{DRAWITEMSTRUCT, EM_SETCUEBANNER, ODS_DISABLED, ODS_FOCUS, ODS_NOFOCUSRECT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetFocus, SetFocus};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, PCWSTR, w};
 
@@ -21,8 +23,14 @@ const STYLE: WINDOW_STYLE = WINDOW_STYLE(WS_CAPTION.0 | WS_SYSMENU.0 | WS_CLIPCH
 const EM_LIMITTEXT: u32 = 0xC5;
 const EM_SETSEL: u32 = 0xB1;
 /// The two columns: where they begin and how wide they are, at 100 %.
-const COLUMNS: [(f32, f32); 2] = [(16.0, 170.0), (192.0, 142.0)];
-const WIDTH: f32 = 350.0;
+const COLUMNS: [(f32, f32); 2] = [(48.0, 170.0), (224.0, 142.0)];
+/// The box before them and the button behind them, both as wide as they are high.
+const SIDES: [f32; 2] = [12.0, 372.0];
+const WIDTH: f32 = 412.0;
+/// The ids of the fields (two a line), the boxes and the buttons.
+const FIELDS: i32 = 100;
+const BOXES: i32 = 200;
+const REMOVE: i32 = 300;
 const HEAD: f32 = 12.0;
 const HEAD_H: f32 = 18.0;
 const TOP: f32 = 36.0;
@@ -34,8 +42,13 @@ struct State {
     dark: bool,
     /// The address and the name of each line.
     edits: Vec<HWND>,
+    /// The box and the button of each line.
+    buttons: Vec<HWND>,
+    /// Which lines are on.
+    on: [bool; ping::MOST],
     text: HFONT,
     small: HFONT,
+    icons: HFONT,
     ground: HBRUSH,
     field: HBRUSH,
 }
@@ -74,6 +87,7 @@ impl State {
             let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, (&on as *const i32).cast(), 4);
             let font = |px: f32| make_font((px * self.s).round() as i32, 400, "Segoe UI Variable Text", "Segoe UI", 0);
             (self.text, self.small) = (font(13.0), font(11.5));
+            self.icons = make_font((16.0 * self.s).round() as i32, 400, "Segoe Fluent Icons", "Segoe MDL2 Assets", 0);
             let [_, _, ground, field] = self.colors();
             (self.ground, self.field) = (CreateSolidBrush(ground), CreateSolidBrush(field));
             for (i, &e) in self.edits.iter().enumerate() {
@@ -82,12 +96,16 @@ impl State {
                 let _ = MoveWindow(e, r.left + side, r.top + (r.bottom - r.top - h) / 2, r.right - r.left - 2 * side, h, true);
                 SendMessageW(e, WM_SETFONT, Some(WPARAM(self.text.0 as usize)), Some(LPARAM(1)));
             }
+            for (i, &b) in self.buttons.iter().enumerate() {
+                let (x, y, side) = (self.px(SIDES[i % 2]), self.px(TOP + STEP * (i / 2) as f32), self.px(FIELD));
+                let _ = MoveWindow(b, x, y, side, side, true);
+            }
             let _ = InvalidateRect(Some(hwnd), None, true);
         }
     }
 
     fn drop_tools(&mut self) {
-        for o in [self.text.0, self.small.0, self.ground.0, self.field.0] {
+        for o in [self.text.0, self.small.0, self.icons.0, self.ground.0, self.field.0] {
             if !o.is_null() {
                 let _ = unsafe { DeleteObject(HGDIOBJ(o)) };
             }
@@ -112,10 +130,95 @@ impl State {
         }
     }
 
-    fn typed(&self) -> Vec<(String, String)> {
+    fn typed(&self) -> Vec<Entry> {
         let all: Vec<String> = self.edits.iter().map(|&e| text_of(e)).collect();
-        all.chunks(2).map(|l| (l[0].clone(), l[1].clone())).collect()
+        all.chunks(2).zip(self.on).map(|(l, on)| Entry { host: l[0].clone(), name: l[1].clone(), on }).collect()
     }
+
+    /// The box or the button of a line.
+    fn draw_button(&self, d: &DRAWITEMSTRUCT) {
+        let id = d.CtlID as i32;
+        let [text, dim, ground, _] = self.colors();
+        let glyph = if id >= REMOVE { "\u{E74D}" } else if self.on[(id - BOXES) as usize % ping::MOST] { "\u{E73A}" } else { "\u{E739}" };
+        let off = d.itemState.0 & ODS_DISABLED.0 != 0;
+        // Half way to the ground: it cannot be used now.
+        let faded = COLORREF((0..3).fold(0, |c, i| c | (((dim.0 >> (8 * i) & 0xFF) + (ground.0 >> (8 * i) & 0xFF)) / 2) << (8 * i)));
+        let mut r = d.rcItem;
+        unsafe {
+            FillRect(d.hDC, &r, self.ground);
+            SetBkMode(d.hDC, TRANSPARENT);
+            SetTextColor(d.hDC, if off { faded } else if id >= REMOVE { dim } else { text });
+            let old = SelectObject(d.hDC, HGDIOBJ(self.icons.0));
+            DrawTextW(d.hDC, &mut glyph.encode_utf16().collect::<Vec<_>>(), &mut r, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX);
+            SelectObject(d.hDC, old);
+            if d.itemState.0 & ODS_FOCUS.0 != 0 && d.itemState.0 & ODS_NOFOCUSRECT.0 == 0 {
+                let _ = DrawFocusRect(d.hDC, &d.rcItem);
+            }
+        }
+    }
+}
+
+/// Which boxes and buttons can be used: none on an empty line, and not those of the last server
+/// that is on.
+fn usable(list: &[Entry]) -> Vec<Option<bool>> {
+    let last = ping::active(list) == 1;
+    list.iter().map(|s| (!s.host.trim().is_empty()).then_some(!(last && s.on))).collect()
+}
+
+/// The boxes and buttons for what the fields hold now. (Outside `with`: these calls send messages.)
+fn refresh() {
+    let Some((list, edits, buttons)) = with(|s| {
+        let mut list = s.typed();
+        for (line, on) in list.iter_mut().zip(&mut s.on) {
+            // An empty line is a new server when something is typed in it.
+            *on |= line.host.trim().is_empty();
+            line.on = *on;
+        }
+        (list, s.edits.clone(), s.buttons.clone())
+    }) else {
+        return;
+    };
+    for (i, (&b, state)) in buttons.iter().zip(usable(&list).into_iter().flat_map(|u| [u, u])).enumerate() {
+        unsafe {
+            if state != Some(true) && GetFocus() == b {
+                let _ = SetFocus(Some(edits[i / 2 * 2]));
+            }
+            let _ = EnableWindow(b, state == Some(true));
+            let _ = ShowWindow(b, if state.is_some() { SW_SHOWNA } else { SW_HIDE });
+            let _ = InvalidateRect(Some(b), None, false);
+        }
+    }
+}
+
+/// Shows `list`, from the first line on.
+fn fill(list: &[Entry]) {
+    let Some(edits) = with(|s| {
+        s.on = std::array::from_fn(|i| list.get(i).is_none_or(|l| l.on));
+        s.edits.clone()
+    }) else {
+        return;
+    };
+    for (i, &e) in edits.iter().enumerate() {
+        let text = list.get(i / 2).map(|l| if i % 2 == 0 { l.host.as_str() } else { l.name.as_str() }).unwrap_or_default();
+        let _ = unsafe { SetWindowTextW(e, &HSTRING::from(text)) };
+    }
+    refresh();
+}
+
+/// The box or the button of a line was pressed.
+fn pressed(id: i32) {
+    let Some(mut list) = with(|s| s.typed()) else { return };
+    let line = (id % 100) as usize;
+    if usable(&list).get(line).copied().flatten() != Some(true) {
+        return;
+    }
+    if id >= REMOVE {
+        list.remove(line);
+    } else {
+        list[line].on = !list[line].on;
+    }
+    ping::keep(&list);
+    fill(&list);
 }
 
 fn text_of(edit: HWND) -> String {
@@ -178,20 +281,31 @@ unsafe fn run(module: windows::Win32::Foundation::HINSTANCE, show: bool) -> wind
         let title = HSTRING::from(format!("BatteryHub \u{b7} {}", tr("Servers")));
         // On the monitor the mouse is on; its place and size follow when its DPI is known.
         let hwnd = CreateWindowExW(WS_EX_CONTROLPARENT, CLASS, &title, STYLE, at.x, at.y, 100, 100, None, None, Some(module), None)?;
-        let list = ping::list();
-        let mut edits = Vec::new();
-        for i in 0..2 * ping::MOST {
-            let text = list.get(i / 2).map(|s| if i % 2 == 0 { s.0.as_str() } else { s.1.as_str() }).unwrap_or_default();
-            let style = WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(ES_AUTOHSCROLL as u32);
-            let e = CreateWindowExW(WINDOW_EX_STYLE(0), w!("EDIT"), &HSTRING::from(text), style, 0, 0, 10, 10, Some(hwnd), Some(HMENU((100 + i) as *mut _)), Some(module), None)?;
-            SendMessageW(e, EM_LIMITTEXT, Some(WPARAM(if i % 2 == 0 { 250 } else { 40 })), None);
-            edits.push(e);
+        let (mut edits, mut buttons) = (Vec::new(), Vec::new());
+        let child = |class, text: &str, style: i32, id: i32| {
+            let style = WS_CHILD | WS_TABSTOP | WINDOW_STYLE(style as u32);
+            CreateWindowExW(WINDOW_EX_STYLE(0), class, &HSTRING::from(text), style, 0, 0, 10, 10, Some(hwnd), Some(HMENU(id as usize as *mut _)), Some(module), None)
+        };
+        let cue = HSTRING::from(tr("Add a server"));
+        // Line by line: this is the order of the Tab key.
+        for line in 0..ping::MOST as i32 {
+            buttons.push(child(w!("BUTTON"), &tr("Ping this server"), BS_OWNERDRAW, BOXES + line)?);
+            for (n, most) in [250, 40].into_iter().enumerate() {
+                let e = child(w!("EDIT"), "", ES_AUTOHSCROLL | WS_VISIBLE.0 as i32, FIELDS + 2 * line + n as i32)?;
+                SendMessageW(e, EM_LIMITTEXT, Some(WPARAM(most)), None);
+                if n == 0 {
+                    SendMessageW(e, EM_SETCUEBANNER, Some(WPARAM(1)), Some(LPARAM(cue.as_ptr() as isize)));
+                }
+                edits.push(e);
+            }
+            buttons.push(child(w!("BUTTON"), &tr("Remove"), BS_OWNERDRAW, REMOVE + line)?);
         }
         let first = edits[0];
-        let mut state = State { s: 1.0, dark: false, edits, text: HFONT::default(), small: HFONT::default(), ground: HBRUSH::default(), field: HBRUSH::default() };
+        let mut state = State { s: 1.0, dark: false, edits, buttons, on: [true; ping::MOST], text: HFONT::default(), small: HFONT::default(), icons: HFONT::default(), ground: HBRUSH::default(), field: HBRUSH::default() };
         state.dress(hwnd);
         let mut r = RECT { left: 0, top: 0, right: state.px(WIDTH), bottom: state.px(TOP + STEP * ping::MOST as f32 + 10.0) };
         STATE.set(Some(state));
+        fill(&ping::list());
         let _ = AdjustWindowRectExForDpi(&mut r, STYLE, false, WS_EX_CONTROLPARENT, GetDpiForWindow(hwnd));
         let (w, h) = (r.right - r.left, r.bottom - r.top);
         let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
@@ -222,10 +336,14 @@ unsafe fn run(module: windows::Win32::Foundation::HINSTANCE, show: bool) -> wind
     }
 }
 
-/// Keeps what is typed now.
+/// Keeps what is typed now. Without a server that is on, the list is as it was.
 fn save() {
     if let Some(list) = with(|s| s.typed()) {
-        ping::keep(&list);
+        if ping::active(&list) == 0 {
+            fill(&ping::list());
+        } else {
+            ping::keep(&list);
+        }
     }
 }
 
@@ -234,11 +352,17 @@ extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESUL
         match msg {
             WM_COMMAND => {
                 match ((wp.0 >> 16) as u32, (wp.0 & 0xFFFF) as i32) {
-                    (EN_KILLFOCUS, 100..) => save(),
+                    (EN_KILLFOCUS, FIELDS..BOXES) => save(),
+                    (EN_CHANGE, FIELDS..BOXES) => refresh(),
+                    (BN_CLICKED | BN_DOUBLECLICKED, id @ BOXES..) => pressed(id),
                     (0, id) if id == IDOK.0 || id == IDCANCEL.0 => _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)),
                     _ => {}
                 }
                 LRESULT(0)
+            }
+            WM_DRAWITEM => {
+                with(|s| s.draw_button(&*(lp.0 as *const DRAWITEMSTRUCT)));
+                LRESULT(1)
             }
             WM_CTLCOLOREDIT => {
                 let dc = HDC(wp.0 as *mut _);
@@ -293,6 +417,15 @@ extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESUL
             _ => DefWindowProcW(hwnd, msg, wp, lp),
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn the_last_server_that_is_on_stays() {
+    let line = |host: &str, on| Entry { host: host.into(), name: String::new(), on };
+    assert_eq!(usable(&[line("a.b", true), line("c.d", true), line(" ", true)]), [Some(true), Some(true), None]);
+    // The one that is off can be switched on again, or go.
+    assert_eq!(usable(&[line("a.b", true), line("c.d", false)]), [Some(false), Some(true)]);
 }
 
 #[cfg(test)]
