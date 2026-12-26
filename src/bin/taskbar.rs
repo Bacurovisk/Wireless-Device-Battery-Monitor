@@ -6567,13 +6567,13 @@ impl App {
         }
     }
 
-    /// The devices whose own widget found no room on any taskbar.
-    fn roomless_devices(&self) -> Vec<String> {
+    /// Those of `strips` (the widgets of each taskbar) that found no room on any taskbar.
+    fn roomless<K: Ord + Clone>(&self, strips: &HashMap<isize, K>) -> Vec<K> {
         let out = self.sensor_tray.borrow();
-        let mut keys: Vec<String> = out.iter().filter_map(|h| self.device_strips.get(h)).cloned().collect();
+        let mut keys: Vec<K> = out.iter().filter_map(|h| strips.get(h)).cloned().collect();
         keys.sort();
         keys.dedup();
-        keys.retain(|k| self.device_strips.iter().all(|(h, d)| d != k || out.contains(h)));
+        keys.retain(|k| strips.iter().all(|(h, d)| d != k || out.contains(h)));
         keys
     }
 
@@ -6588,15 +6588,14 @@ impl App {
         let size = unsafe { windows::Win32::UI::HiDpi::GetSystemMetricsForDpi(SM_CXSMICON, windows::Win32::UI::HiDpi::GetDpiForSystem()) };
         let readings = drawn::readings();
         let mut wanted: Vec<TrayIcon> = Vec::new();
-        for h in self.sensor_tray.borrow().iter() {
-            let Some(slot) = self.sensor_kinds.get(h) else { continue };
-            let Some(d) = readings.iter().find(|d| drawn::slot_of(d) == *slot) else { continue };
+        for slot in self.roomless(&self.sensor_kinds) {
+            let Some(d) = readings.iter().find(|d| drawn::slot_of(d) == slot) else { continue };
             let text = if d.percent >= 0 { d.percent.to_string() } else { d.level_text.split_whitespace().next().unwrap_or("-").to_string() };
             wanted.push((format!("{SENSOR_TRAY}{slot}"), text, normal, -1, d.name.clone()));
         }
         // With no room for the devices' widget either, every device has an icon already (sync_tray).
         if !self.crowded && !self.fallback {
-            for d in self.roomless_devices().iter().filter_map(|k| self.devices.get(k)).map(|t| &t.status) {
+            for d in self.roomless(&self.device_strips).iter().filter_map(|k| self.devices.get(k)).map(|t| &t.status) {
                 let text = if d.percent >= 0 { d.percent.to_string() } else { "?".into() };
                 let color = ui::level_color(d, light, normal, settings::threshold(SETTINGS_KEY, &d.key));
                 wanted.push((format!("{DEVICE_TRAY}{}", d.key), text, color, d.percent, tip_of(d)));
@@ -15414,11 +15413,21 @@ mod tests {
         app.sensor_strips = vec![(h(1), h(11)), (h(2), h(12)), (h(1), h(13))];
         app.device_strips = HashMap::from([(11, "headset".to_string()), (12, "headset".to_string()), (13, "mouse".to_string())]);
         app.sensor_tray.borrow_mut().insert(11);
-        assert!(app.roomless_devices().is_empty(), "the other monitor still shows it");
+        assert!(app.roomless(&app.device_strips).is_empty(), "the other monitor still shows it");
         app.sensor_tray.borrow_mut().insert(12);
-        assert_eq!(app.roomless_devices(), ["headset"]);
+        assert_eq!(app.roomless(&app.device_strips), ["headset"]);
         app.short_ticks.insert(1, ROOM_SAID_TICKS - 1);
         assert_eq!(app.overflow_notice_due(&[1, 2]), Some(1));
+    }
+
+    #[test]
+    fn an_add_ons_widget_gets_an_icon_only_with_no_room_on_any_taskbar() {
+        let mut app = App::default();
+        app.sensor_kinds = HashMap::from([(21, "gpu"), (22, "gpu"), (23, "mem")]);
+        app.sensor_tray.borrow_mut().insert(22);
+        assert!(app.roomless(&app.sensor_kinds).is_empty(), "the main taskbar still shows it");
+        app.sensor_tray.borrow_mut().insert(21);
+        assert_eq!(app.roomless(&app.sensor_kinds), ["gpu"]);
     }
 
     #[test]
