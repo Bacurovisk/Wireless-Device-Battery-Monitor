@@ -221,7 +221,7 @@ fn of_unreadable(id: &str, was: &[Widget]) -> Vec<Widget> {
 }
 
 /// Whether the add-on of the widget `slot` is there and on, by the widgets there are (`slots`). A copy
-/// (`disk#D`) comes and goes with its reading, also each time its add-on starts again.
+/// (`load#D`) comes and goes with its reading, also each time its add-on starts again.
 pub(super) fn add_on_there(slot: &str, slots: &[Slot]) -> bool {
     slots.iter().any(|s| base(s) == base(slot))
 }
@@ -229,11 +229,11 @@ pub(super) fn add_on_there(slot: &str, slots: &[Slot]) -> bool {
 #[cfg(test)]
 #[test]
 fn an_add_on_that_starts_again_is_not_one_that_was_switched_off() {
-    assert!(add_on_there("disk#D", &["disk", "cpu"]) && add_on_there("cpu", &["disk", "cpu"]));
-    assert!(!add_on_there("disk#D", &["ping"]) && !add_on_there("ping", &["pings"]));
+    assert!(add_on_there("load#D", &["load", "other"]) && add_on_there("other", &["load", "other"]));
+    assert!(!add_on_there("load#D", &["clock"]) && !add_on_there("clock", &["clocks"]));
     let w = |id: &'static str, key: &'static str, copy: bool| Widget { key, id, name: String::new(), draw: false, glyph: 'x', setting: None, card: None, device: None, copy };
-    let was = [w("a", "disk", false), w("a", "disk#D", true), w("b", "ping", false)];
-    assert!(of_unreadable("a", &was) == [w("a", "disk", false)]);
+    let was = [w("a", "load", false), w("a", "load#D", true), w("b", "clock", false)];
+    assert!(of_unreadable("a", &was) == [w("a", "load", false)]);
 }
 
 /// A widget for each of these on every taskbar, hidden while it shows nothing.

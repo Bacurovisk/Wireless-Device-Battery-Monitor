@@ -1,5 +1,5 @@
 //! Each add-on's own data: `settings.ini` in its folder, one `key=value` line each. Its settings,
-//! its keyboard shortcuts and where its widgets are. The add-on writes the file (it is sent
+//! its keyboard shortcuts and where its widgets off the taskbar are. The add-on writes the file (it is sent
 //! `set <key> <value>`, docs/ADDONS.md); BatteryHub only reads it, to show what the add-on says.
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -131,7 +131,7 @@ pub fn set_number(id: &str, key: &str, v: u32) -> bool {
 }
 
 /// The add-on whose widget this is, by the taskbar's name of it ("its-widget", "dev:addon:its-id",
-/// "dev-addon:its-id"). It keeps where that widget is.
+/// "dev-addon:its-id").
 pub fn owner_of(widget: &str) -> Option<String> {
     let device = widget.strip_prefix("dev:").or_else(|| widget.strip_prefix("dev-"));
     match device {
@@ -142,7 +142,7 @@ pub fn owner_of(widget: &str) -> Option<String> {
     }
 }
 
-/// The key a place is kept under in the add-on's file: `place.<where>.<value>`, `where` the
+/// The key a place on the taskbar was kept under in the add-on's file up to 3.1: `place.<where>.<value>`, `where` the
 /// taskbar's path of it (no spaces or `=` in a key).
 pub fn place_key(path: &str, value: &str) -> String {
     format!("place.{}.{value}", path.replace(['\\', ' ', '='], "/"))
@@ -199,7 +199,7 @@ mod tests {
     }
 
     #[test]
-    fn each_add_on_keeps_where_its_widgets_are() {
+    fn a_widget_is_of_its_add_on() {
         // The others are in the manifests of the add-ons that are installed.
         assert_eq!(owner_of("dev:addon:clock").as_deref(), Some("clock"));
         assert_eq!(owner_of("dev-addon:clock").as_deref(), Some("clock"));

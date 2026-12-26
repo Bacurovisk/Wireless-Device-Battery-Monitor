@@ -766,10 +766,10 @@ def words(code):
 ```
 
 ## The add-on's own file
-An add-on keeps everything of its own itself: its settings, its keyboard shortcuts, and where its
-widgets are. It is `settings.ini` in its folder, a line `key=value` each; BatteryHub never writes
-it. When the user changes something in BatteryHub (a setting of the manifest, a shortcut, a widget
-moved), the add-on is sent
+An add-on keeps its settings, its keyboard shortcuts and where its widgets off the taskbar are
+itself. It is `settings.ini` in its folder, a line `key=value` each; BatteryHub never writes
+it. When the user changes something in BatteryHub (a setting of the manifest, a shortcut), the
+add-on is sent
 
 ```
 set <key> <value>
@@ -781,10 +781,13 @@ BatteryHub reads the file only to show what the add-on keeps. A key has no space
 - a setting: the `key` of the manifest, e.g. `Seconds=1`
 - a shortcut: `Key.<command>`, the keys as RegisterHotKey's modifiers in the high word, the key in
   the low one
-- a widget on the taskbar: `place.<where>.<value>`, numbers BatteryHub gives back as they were
 - the widgets off the taskbar: `floats`
 
 An add-on that is off cannot be changed: BatteryHub says so to the user.
+
+Where its widgets are **on the taskbar** BatteryHub keeps, until the add-on is uninstalled: switched
+off, updated or started again, they come back to the same place. (Up to 3.1 that was in the add-on's
+file too, as `place.<where>.<value>`; BatteryHub takes it over once.)
 
 ## Lifetime
 

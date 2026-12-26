@@ -26,6 +26,8 @@ mod addon_devices;
 mod addon_host;
 #[path = "taskbar/drawn.rs"]
 mod drawn;
+#[path = "taskbar/places.rs"]
+mod places;
 #[path = "taskbar/text_row.rs"]
 mod text_row;
 #[path = "taskbar/one_version.rs"]
@@ -1009,7 +1011,7 @@ struct App {
     /// every one of them for every widget; made anew each second.
     strip_keys: RefCell<(bool, isize, HashMap<isize, Rc<str>>)>,
     /// The places of the devices that are away, per taskbar, and when they were read (`ghost_free_xs`).
-    ghosts: RefCell<HashMap<isize, (Instant, Vec<i32>)>>,
+    ghosts: RefCell<HashMap<isize, (Instant, Vec<(i32, i32)>)>>,
     /// The device each of the other `sensor_strips` shows ("Each device as its own widget").
     device_strips: HashMap<isize, String>,
     split_devices: bool,
@@ -1272,7 +1274,7 @@ fn load_layout(bar: HWND, base: &Look) -> Option<Layout> {
     load_layout_at(&widget_key(bar), base)
 }
 
-/// The add-on that keeps where the widget saved under `key` is (one of its widgets), and the
+/// The add-on whose widget is saved under `key`, and the
 /// widget's path.
 fn place_owner(key: &str) -> Option<(String, &str)> {
     let path = key.strip_prefix(SETTINGS_KEY)?.trim_start_matches('\\');
@@ -1280,15 +1282,13 @@ fn place_owner(key: &str) -> Option<(String, &str)> {
     Some((batteryhub::addons::store::owner_of(name)?, path))
 }
 
-/// A number of a widget's place: from the add-on's file for an add-on's widget, else (and before
-/// the add-on has it) from BatteryHub's settings.
-fn place_value(key: &str, name: &str) -> Option<u32> {
-    use batteryhub::addons::store;
-    place_owner(key).and_then(|(id, path)| store::get(&id, &store::place_key(path, name))).and_then(|v| v.parse().ok()).or_else(|| batteryhub::util::reg_get_dword(key, name))
-}
-
 /// The place and order saved under the registry key `key`.
 fn load_layout_at(key: &str, base: &Look) -> Option<Layout> {
+    use batteryhub::addons::store;
+    if let Some((id, path)) = place_owner(key) {
+        places::take_over(key, &id, |name| store::get(&id, &store::place_key(path, name))?.parse().ok());
+    }
+    let place_value = batteryhub::util::reg_get_dword;
     let side = place_value(key, "WidgetLeft")?;
     Some(Layout {
         side,
@@ -1302,21 +1302,7 @@ fn load_layout_at(key: &str, base: &Look) -> Option<Layout> {
 }
 
 fn save_layout(key: &str, lay: &Layout) {
-    // An add-on's widget: the add-on keeps where it is.
-    if let Some((id, path)) = place_owner(key) {
-        use batteryhub::addons::store;
-        let values = [("WidgetLeft", lay.side), ("TaskbarOffset", lay.offset), ("TaskbarOffsetY", lay.offset_y as u32), ("WidgetFreeX", lay.free_x as u32), ("WidgetDock", lay.dock)];
-        if values.iter().all(|(name, v)| store::set_number(&id, &store::place_key(path, name), *v)) {
-            return;
-        }
-    }
-    if let Some(k) = batteryhub::install::create(batteryhub::install::HKCU, key) {
-        k.set_dword("WidgetLeft", lay.side);
-        k.set_dword("TaskbarOffset", lay.offset);
-        k.set_dword("TaskbarOffsetY", lay.offset_y as u32);
-        k.set_dword("WidgetFreeX", lay.free_x as u32);
-        k.set_dword("WidgetDock", lay.dock);
-    }
+    places::save(key, [lay.side, lay.offset, lay.offset_y as u32, lay.free_x as u32, lay.dock], place_owner(key).map(|o| o.0).as_deref());
 }
 
 /// Windows 11 taskbar icons are centred (Settings > Personalization > Taskbar > Taskbar
@@ -4655,15 +4641,23 @@ impl App {
     }
 
     /// Registry key of the place of the sensor widget `strip`.
-    /// The `free_x` of the device widget `strip` with the places of the devices that are away closed.
+    /// The `free_x` of the widget `strip` with the places of the widgets that are away closed.
     fn closed_free_x_of(&self, strip: HWND, own: i32) -> i32 {
+        self.closed_over(strip, own, &self.ghost_free_xs(self.bar_of(strip)), |_| false)
+    }
+
+    /// The same with the places of `ghosts` (free_x, width) closed; those that are `going` do not count.
+    fn closed_over(&self, strip: HWND, own: i32, ghosts: &[(i32, i32)], going: impl Fn(HWND) -> bool) -> i32 {
+        if ghosts.is_empty() {
+            return own;
+        }
         let bar = self.bar_of(strip);
         let mut present: Vec<(i32, i32)> = Vec::new();
         let mut me = None;
         let widgets = std::iter::once((self.taskbar, self.strip)).chain(self.mirrors.iter().chain(&self.sensor_strips).copied()).filter(|m| m.0 == bar).map(|m| m.1);
         for h in widgets {
             let (Some(v), lay) = (self.view(h), self.saved_layout_of(h)) else { continue };
-            if h != strip && (v.gone || float::is_out(self, h)) || v.size.cx <= 1 || lay.side != SIDE_FREE || lay.dock != 0 {
+            if h != strip && (v.gone || going(h) || float::is_out(self, h)) || v.size.cx <= 1 || lay.side != SIDE_FREE || lay.dock != 0 {
                 continue;
             }
             if h == strip {
@@ -4672,7 +4666,7 @@ impl App {
             present.push((lay.free_x, (v.size.cx as f32 / v.scale.max(0.1)).round() as i32));
         }
         let Some(me) = me else { return own };
-        closed_free_x(me, &present, &self.ghost_free_xs(bar), SNAP as i32)
+        closed_free_x(me, &present, ghosts, SNAP as i32)
     }
 
     /// Whether the device `key` is on a widget now, also while it pops out.
@@ -4683,8 +4677,14 @@ impl App {
             || self.views.values().any(|v| v.presence.contains_key(key) || v.shown.iter().any(|s| s.0 == key))
     }
 
-    /// The `free_x` the devices that are away had on `bar` (the saved ones), when put by hand.
-    fn ghost_free_xs(&self, bar: HWND) -> Vec<i32> {
+    /// The place (free_x, width) of what went under `key`, when it was put by hand.
+    fn place_left(&self, key: &str, width: i32) -> Option<(i32, i32)> {
+        load_layout_at(key, &self.main_look()).filter(|l| l.side == SIDE_FREE && l.dock == 0).map(|l| (l.free_x, width))
+    }
+
+    /// The `free_x` and width (0: not known) that the devices and widgets that are away had on `bar`
+    /// (the saved ones), when put by hand.
+    fn ghost_free_xs(&self, bar: HWND) -> Vec<(i32, i32)> {
         let at = bar.0 as isize;
         if let Some((when, list)) = self.ghosts.borrow().get(&at)
             && when.elapsed() < SEEN_FRESH
@@ -4693,12 +4693,15 @@ impl App {
         }
         let look = self.main_look();
         // Every device known, also those not connected for long (the order lists the present ones).
-        let mut keys: Vec<String> = self.order.clone();
-        keys.extend(settings::known(SETTINGS_KEY).into_iter().map(|k| k.0));
-        keys.extend(self.split_home.clone());
+        let mut keys: Vec<String> = Vec::new();
+        if self.split_devices {
+            keys.extend(self.order.iter().cloned());
+            keys.extend(settings::known(SETTINGS_KEY).into_iter().map(|k| k.0));
+            keys.extend(self.split_home.clone());
+        }
         keys.sort();
         keys.dedup();
-        let list: Vec<i32> = keys
+        let mut list: Vec<(i32, i32)> = keys
             .iter()
             .filter(|k| !self.on_a_widget(k))
             .filter_map(|k| {
@@ -4708,8 +4711,19 @@ impl App {
                 load_layout_at(&format!("{}\\dev-{}", self.sensor_key(bar), k.replace('\\', "_")), &look)
             })
             .filter(|l| l.side == SIDE_FREE && l.dock == 0)
-            .map(|l| l.free_x)
+            .map(|l| (l.free_x, 0))
             .collect();
+        let root = format!("{}\\", self.sensor_key(bar));
+        for (key, width) in places::away(SETTINGS_KEY) {
+            if !key.strip_prefix(&root).is_some_and(|n| !n.contains('\\')) {
+                continue;
+            }
+            if !self.sensor_strips.iter().any(|m| m.0 == bar && *self.sensor_strip_key(m.1) == *key && self.view(m.1).is_some_and(|v| !v.gone && v.size.cx > 1)) {
+                list.extend(self.place_left(&key, width));
+            } else if !self.follows_main(bar) {
+                places::back(SETTINGS_KEY, &key);
+            }
+        }
         self.ghosts.borrow_mut().insert(at, (Instant::now(), list.clone()));
         list
     }
@@ -4771,12 +4785,13 @@ impl App {
     }
 
     /// Place and order of the widget in `strip`. A device's widget put against the clock by hand
-    /// slides into the place of a device that is away (the saved places stay as they were).
+    /// slides into the place of a device that is away (the saved places stay as they were), and any
+    /// widget into that of an add-on's that is switched off.
     fn layout_of(&self, strip: HWND) -> Layout {
         let mut lay = self.saved_layout_of(strip);
         // Not while a widget is dragged: the place it is given then is the one it is drawn at, or
         // it jumped between that and the closed-up one from frame to frame (it flickered).
-        if self.moving.is_none() && self.split_devices && lay.side == SIDE_FREE {
+        if self.moving.is_none() && lay.side == SIDE_FREE {
             lay.free_x = self.closed_free_x_of(strip, lay.free_x);
         }
         lay
@@ -4883,6 +4898,7 @@ impl App {
             save_layout(&self.sensor_key(bar), &Layout::default());
             batteryhub::util::reg_delete_value(&self.sensor_strip_key(strip), "WidgetLeft");
         }
+        self.close_for_good(|_| true);
         self.sensor_lays.borrow_mut().clear();
         self.fell_right.borrow_mut().clear();
         self.sensor_tray.borrow_mut().clear();
@@ -5128,6 +5144,8 @@ impl App {
             }
         }
         if keep {
+            // The user sees them closed up: from now on that is where the others are too.
+            self.close_for_good(|h| stay.contains(&h));
             // The readings take the order their widgets now stand in (used by the side choices).
             let list = self.sensor_list(bar);
             let mut places: Vec<(i32, HWND)> = spots.iter().filter(|f| self.is_sensor(f.0)).filter_map(|f| f.1.map(|x| (x, f.0))).collect();
@@ -8707,13 +8725,74 @@ impl App {
         self.sensor_kinds.values().any(|k| !drawn::add_on_there(k, &slots)) || self.device_strips.values().any(|k| k.strip_prefix("addon:").is_some_and(|id| !addon_host::enabled(id)))
     }
 
+    /// The gaps of the widgets that are away are closed for good: those of `these` widgets that slid into
+    /// them keep the place they have now.
+    fn close_for_good(&mut self, these: impl Fn(HWND) -> bool) {
+        let away = places::away(SETTINGS_KEY);
+        if away.is_empty() {
+            return;
+        }
+        let gone = away.iter().filter_map(|(k, w)| self.place_left(k, *w).map(|p| (k.clone(), p))).collect::<Vec<_>>();
+        self.keep_closed(&gone, these);
+        away.iter().for_each(|(k, _)| places::back(SETTINGS_KEY, k));
+        self.ghosts.borrow_mut().clear();
+    }
+
+    /// Saves where `these` widgets stand with the places of `gone` (key, free_x and width) closed.
+    fn keep_closed(&mut self, gone: &[(String, (i32, i32))], these: impl Fn(HWND) -> bool) {
+        let mut now: Vec<(HWND, i32)> = Vec::new();
+        let widgets = std::iter::once((self.taskbar, self.strip)).chain(self.mirrors.iter().chain(&self.sensor_strips).copied());
+        for (bar, h) in widgets.filter(|m| !self.follows_main(m.0) && these(m.1)) {
+            let root = format!("{}\\", self.sensor_key(bar));
+            let gaps: Vec<(i32, i32)> = gone.iter().filter(|g| g.0.strip_prefix(&root).is_some_and(|n| !n.contains('\\'))).map(|g| g.1).collect();
+            let lay = self.saved_layout_of(h);
+            let going = |h: HWND| self.is_sensor(h) && gone.iter().any(|g| *g.0 == *self.sensor_strip_key(h));
+            if lay.side != SIDE_FREE || lay.dock != 0 || going(h) {
+                continue;
+            }
+            let x = self.closed_over(h, lay.free_x, &gaps, going);
+            if x != lay.free_x {
+                now.push((h, x));
+            }
+        }
+        for (h, x) in now {
+            self.note_layout(h, true, |l| l.free_x = x);
+        }
+    }
+
+    /// An add-on was uninstalled or a device deleted: the places `of` them (key, add-on) are forgotten,
+    /// and what stands beside them leaves no gap.
+    fn forget_places(&mut self, of: impl Fn(&str, Option<&str>) -> bool) {
+        let gone: Vec<String> = places::all(SETTINGS_KEY).into_iter().filter(|(k, addon)| of(k, addon.as_deref())).map(|p| p.0).collect();
+        if gone.is_empty() {
+            return;
+        }
+        let away: HashMap<String, i32> = places::away(SETTINGS_KEY).into_iter().collect();
+        let gaps: Vec<_> = gone
+            .iter()
+            .filter_map(|k| {
+                let shown = || self.sensor_strips.iter().filter(|m| *self.sensor_strip_key(m.1) == **k).filter_map(|m| self.view(m.1)).find(|v| !v.gone && v.size.cx > 1).map(|v| (v.size.cx as f32 / v.scale.max(0.1)).round() as i32);
+                Some((k.clone(), self.place_left(k, away.get(k).copied().or_else(shown)?)?))
+            })
+            .collect();
+        self.keep_closed(&gaps, |_| true);
+        gone.iter().for_each(|k| places::forget(SETTINGS_KEY, k));
+        self.sensor_lays.borrow_mut().clear();
+        self.ghosts.borrow_mut().clear();
+        self.last_place = Default::default();
+        self.place();
+        self.place_sensors();
+    }
+
     /// Runs `change`, which may make widgets wider or narrower, and puts the ones placed by hand
-    /// that stood side by side back side by side.
+    /// that stood side by side back side by side. One that went keeps its place, and so do the others:
+    /// they only close up while it is away.
     pub(crate) fn keeping_rows(&mut self, change: impl FnOnce(&mut Self)) {
         let mut bars = vec![self.taskbar];
         // A taskbar that follows the main one has no places of its own to keep.
         bars.extend(self.mirrors.iter().map(|m| m.0).filter(|&b| !self.follows_main(b)));
         let before: Vec<_> = bars.iter().map(|&b| (b, self.widgets_on(b))).collect();
+        let keys: HashMap<isize, Rc<str>> = before.iter().flat_map(|b| &b.1).filter(|m| self.is_sensor(m.0)).map(|m| (m.0.0 as isize, self.sensor_strip_key(m.0))).collect();
         change(self);
         self.paint_sensors();
         let mut moved = false;
@@ -8721,11 +8800,17 @@ impl App {
             let (_, right) = self.bar_span(bar);
             let mut end = POINT { x: right, y: 0 };
             to_bar(bar, &mut end);
-            // A widget that is gone leaves no gap: the ones that stood beside it close up.
             let widths: Vec<i32> = was.iter().map(|m| if unsafe { IsWindowVisible(m.0) }.as_bool() && !self.leaving(m.0) && self.view(m.0).is_some_and(|v| !v.gone) { self.view(m.0).map_or(m.2, |v| v.size.cx) } else { 0 }).collect();
             let s = bar_scale(bar);
+            for (m, _) in was.iter().zip(&widths).filter(|m| *m.1 == 0) {
+                if let Some(key) = keys.get(&(m.0.0 as isize)) {
+                    places::went(SETTINGS_KEY, key, (m.2 as f32 / s).round() as i32);
+                    moved = true;
+                }
+            }
             let old: Vec<(i32, i32)> = was.iter().map(|m| (m.1, m.2)).collect();
-            let new = repacked(&old, &widths, end.x, (24.0 * s) as i32);
+            let room: Vec<i32> = was.iter().zip(&widths).map(|(m, &w)| if w == 0 { m.2 } else { w }).collect();
+            let new = repacked(&old, &room, end.x, (24.0 * s) as i32);
             let held: Vec<(HWND, i32, i32)> = was.iter().zip(new.iter().zip(&widths)).filter(|m| *m.1.1 > 0).map(|(m, (&x, &w))| (m.0, x, w)).collect();
             let saved: HashMap<isize, (i32, u32)> = held.iter().map(|m| m.0.0 as isize).zip(self.free_xs(bar, &held)).collect();
             for ((h, left, w), (x, now)) in was.iter().zip(new.into_iter().zip(widths.iter().copied())) {
@@ -8738,6 +8823,7 @@ impl App {
             }
         }
         if moved {
+            self.ghosts.borrow_mut().clear();
             self.last_place = Default::default();
             self.place();
             self.place_sensors();
@@ -9144,11 +9230,13 @@ impl App {
         self.names = settings::names(SETTINGS_KEY);
         self.merged = settings::merged_targets(SETTINGS_KEY);
         self.hidden = settings::hidden(SETTINGS_KEY).into();
-        // It does not come back: its widget leaves no gap.
         self.keeping_rows(|a| {
             a.paint();
             a.sync_sensor_strips();
         });
+        // It does not come back: its place goes too, and its widget leaves no gap.
+        let own: Vec<String> = connections.iter().map(|k| format!("\\dev-{}", k.replace('\\', "_"))).collect();
+        self.forget_places(|k, _| own.iter().any(|o| k.ends_with(o.as_str())));
         self.send_to_dashboards();
         dbg_log(&format!("device {key} deleted"));
         true
@@ -13556,10 +13644,10 @@ fn renumber_without(list: &mut [Item], apart: &[usize]) {
 }
 
 /// Device widgets put by hand (`present`: free_x and width, unscaled), where one that stood against
-/// them is away (`ghosts`: its free_x): they slide into its place, and those touching them with
+/// them is away (`ghosts`: its free_x and width, 0 for one as wide): they slide into its place, and those touching them with
 /// them. A widget is held by the end of the taskbar it is nearer to: a negative free_x counts from
 /// the clock (-1 - px), the others from the left end. The free_x of `present[me]`.
-fn closed_free_x(me: usize, present: &[(i32, i32)], ghosts: &[i32], snap: i32) -> i32 {
+fn closed_free_x(me: usize, present: &[(i32, i32)], ghosts: &[(i32, i32)], snap: i32) -> i32 {
     let right = present[me].0 < 0;
     let dist = |f: i32| if right { -1 - f } else { f };
     let mut order: Vec<usize> = (0..present.len()).filter(|&i| (present[i].0 < 0) == right).collect();
@@ -13572,7 +13660,7 @@ fn closed_free_x(me: usize, present: &[(i32, i32)], ghosts: &[i32], snap: i32) -
         // Over every one that is away between this widget and the one before it.
         let mut at = d;
         while !beside(at)
-            && let Some(g) = ghosts.iter().filter(|&&g| (g < 0) == right).map(|&g| dist(g)).filter(|&g| g < at && at - g <= w + snap && prev_end.is_none_or(|e| g >= e - snap)).max()
+            && let Some(g) = ghosts.iter().filter(|g| (g.0 < 0) == right).map(|g| (dist(g.0), if g.1 > 0 { g.1 } else { w })).filter(|&(g, wide)| g < at && at - g <= wide + snap && prev_end.is_none_or(|e| g >= e - snap)).map(|g| g.0).max()
         {
             at = g;
         }
@@ -15084,7 +15172,10 @@ mod tests {
     /// a widget standing apart stays, and without a device away nothing moves.
     #[test]
     fn widgets_close_over_a_device_that_is_away() {
-        use super::closed_free_x;
+        let closed_free_x = |me: usize, present: &[(i32, i32)], ghosts: &[i32], snap: i32| super::closed_free_x(me, present, &ghosts.iter().map(|&g| (g, 0)).collect::<Vec<_>>(), snap);
+        // An add-on with widgets of several widths is off: the one beside them stands where the first did.
+        assert_eq!(super::closed_free_x(0, &[(153, 44)], &[(6, 44), (50, 44), (94, 59)], 10), 6);
+        assert_eq!(super::closed_free_x(0, &[(153, 44)], &[(6, 44), (50, 44), (94, 20)], 10), 153);
         assert_eq!(closed_free_x(0, &[(-45, 44)], &[-1], 10), -1);
         let two = [(-45, 44), (-89, 44)];
         assert_eq!((closed_free_x(0, &two, &[-1], 10), closed_free_x(1, &two, &[-1], 10)), (-1, -45));

@@ -52,9 +52,13 @@ pub(super) fn start() {
     for (key, _) in settings::known(SETTINGS_KEY) {
         remember_owner(owner(&key).map_or("", |o| o.0));
     }
+    for (_, addon) in places::all(SETTINGS_KEY) {
+        remember_owner(addon.as_deref().unwrap_or(""));
+    }
 }
 
-fn remember_owner(id: &str) {
+/// An add-on that has a device or a widget's place: what is kept of it goes once it is uninstalled.
+pub(super) fn remember_owner(id: &str) {
     let mut all = owners();
     if !id.is_empty() && !all.iter().any(|o| o == id) {
         all.push(id.to_owned());
@@ -64,6 +68,10 @@ fn remember_owner(id: &str) {
 /// Whether the add-on is installed. (Its folder: it stays there while the add-on is added again.)
 /// No folder of add-ons at all says nothing: a history is not deleted for that.
 fn there(id: &str) -> bool {
+    // The folder of one of BatteryHub's own stays with the copy that is loaded.
+    if batteryhub::addons::OFFICIAL.iter().any(|o| o.id == id) {
+        return batteryhub::addons::installed(id) || batteryhub::util::reg_get_dword(SETTINGS_KEY, &format!("Addon.{id}.removed")) != Some(1);
+    }
     let all = batteryhub::addons::dir();
     all.join(id).is_dir() || !all.is_dir()
 }
@@ -297,6 +305,7 @@ impl App {
                 self.forget_device(&key);
             }
         }
+        self.forget_places(|_, addon| addon.is_some_and(|id| !there(id)));
     }
 }
 

@@ -255,6 +255,20 @@ pub fn create(hive: HKEY, path: &str) -> Option<Key> {
     (r == ERROR_SUCCESS).then_some(Key(k))
 }
 
+/// The names of the keys in `path`.
+pub fn subkeys(hive: HKEY, path: &str) -> Vec<String> {
+    let Some(k) = open(hive, path, false) else { return Vec::new() };
+    (0..)
+        .map_while(|i| {
+            // A key's name has 255 characters at most.
+            let mut name = [0u16; 256];
+            let mut n = name.len() as u32;
+            let r = unsafe { RegEnumKeyExW(k.0, i, Some(PWSTR(name.as_mut_ptr())), &mut n, None, None, None, None) };
+            (r == ERROR_SUCCESS).then(|| String::from_utf16_lossy(&name[..n as usize]))
+        })
+        .collect()
+}
+
 impl Key {
     /// Every value as (name, type, text form of the data). Buffers are sized from the key's
     /// longest name and value, so a large value (e.g. binary data) does not end the listing early.

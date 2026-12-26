@@ -160,7 +160,7 @@ fn of_addon(first: usize, id: &str, m: &Manifest, others: &[(String, String)]) -
     // Those for where none of its widgets is wait, grey, until one is there.
     let on_bar = loose.is_empty() || with_app(|a| strips(a, id).into_iter().any(|h| !float::is_out(a, h) && a.view(h).is_some_and(|v| !v.gone && v.size.cx > 1))).unwrap_or(true);
     for ((title, mut rows), there) in parts.into_iter().zip([on_bar, !loose.is_empty()]) {
-        // The add-on keeps where its widgets are: there is nobody to tell while it does not run.
+        // None of its widgets is anywhere while it does not run.
         if !there || !addon_host::runs(id) {
             rows.iter_mut().for_each(|i| i.disabled = true);
         }
