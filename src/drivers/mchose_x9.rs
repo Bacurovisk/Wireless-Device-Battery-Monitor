@@ -14,10 +14,15 @@
 //! The charging and full states are those of the same exchange on the ATK N9 V2 (atk_n9v2.rs); an X9
 //! sent `55 65 64 03` in the recording in issue #147. Other values (1A = headset off) are refused.
 //! Only this read is sent.
+//!
+//! The V9 Turbo+'s dongle says `55 65 00 1A` once, at the moment the headset goes off, and its level when
+//! it comes back (captured by its owner, #1305), while it leaves our reads unanswered. So a small thread
+//! keeps a second, read-only handle open and notes both.
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use crate::device::{DeviceKind, DeviceStatus, PollContext};
-use crate::hid::HidDev;
+use crate::hid::{HidColl, HidDev};
 
 const VID: u16 = 0x3837;
 const MODELS: [(u16, &str, &str); 4] = [
@@ -42,6 +47,59 @@ type Said = Option<Option<((i32, bool, bool), u64)>>;
 /// A connected status without a level from this device means "no answer yet": the saved level is shown.
 pub fn shows_saved_level(vid: u16, pid: u16) -> bool {
     (vid, pid) == (VID, SILENT_PID)
+}
+
+/// The collection the listener reads, and when a poll last saw it. Its thread ends after STALE without one.
+static LISTENED: Mutex<Option<(String, Instant)>> = Mutex::new(None);
+const STALE: Duration = Duration::from_secs(4 * 3600);
+
+/// A level or "off" in a report; None for anything else.
+fn said(r: &[u8]) -> Option<Option<(i32, bool, bool)>> {
+    if parse_off(r) { Some(None) } else { parse(r).map(Some) }
+}
+
+fn note(answer: Option<Option<(i32, bool, bool)>>) -> Said {
+    settle(&mut LAST.lock().unwrap_or_else(|e| e.into_inner()), answer, crate::history::now_secs())
+}
+
+fn listen(c: HidColl) {
+    const READ_MS: u32 = 30_000;
+    let wanted = || LISTENED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|(path, seen)| *path == c.path && seen.elapsed() < STALE);
+    if let Some(d) = HidDev::open_read_only(&c) {
+        let mut fails = 0;
+        while fails < 10 && wanted() {
+            let started = Instant::now();
+            let report = d.read(READ_MS);
+            // A timeout takes the whole READ_MS; a read that fails at once means a dead handle.
+            if report.is_none() && started.elapsed() < Duration::from_millis(u64::from(READ_MS) / 2) {
+                fails += 1;
+                crate::util::sleep_ms(500);
+            } else {
+                fails = 0;
+            }
+            if let Some(answer) = report.and_then(|r| said(&r)) {
+                note(Some(answer));
+            }
+        }
+    }
+    let mut listened = LISTENED.lock().unwrap_or_else(|e| e.into_inner());
+    if listened.as_ref().is_some_and(|(path, _)| *path == c.path) {
+        *listened = None;
+    }
+}
+
+/// Starts the listener when there is none for this collection.
+fn keep_listening(c: &HidColl) {
+    let mut listened = LISTENED.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((path, seen)) = listened.as_mut().filter(|(_, seen)| seen.elapsed() < STALE)
+        && *path == c.path
+    {
+        *seen = Instant::now();
+        return;
+    }
+    let own = c.clone();
+    let started = std::thread::Builder::new().name("mchose listener".into()).stack_size(64 * 1024).spawn(move || listen(own)).is_ok();
+    *listened = started.then(|| (c.path.clone(), Instant::now()));
 }
 
 fn parse_off(r: &[u8]) -> bool {
@@ -86,9 +144,8 @@ fn poll_model(ctx: &mut PollContext, pid: u16, key: &str, name: &str) {
         ..Default::default()
     };
     if pid == SILENT_PID {
-        let answer = colls.iter().find_map(|c| HidDev::open(c)?.ask(&REQUEST, REPLY_MS, |r| if parse_off(r) { Some(None) } else { parse(r).map(Some) }));
-        let shown = settle(&mut LAST.lock().unwrap_or_else(|e| e.into_inner()), answer, crate::history::now_secs());
-        let s = match shown {
+        keep_listening(&colls[0]);
+        let s = match note(colls.iter().find_map(|c| HidDev::open(c)?.ask(&REQUEST, REPLY_MS, said))) {
             Some(Some(((percent, charging, full), at))) => DeviceStatus { percent, charging, full, measured_at: Some(at), ..base },
             Some(None) => DeviceStatus { connected: false, ..base },
             None => base,
@@ -117,6 +174,17 @@ mod tests {
         assert!(parse_off(&[0x55, 0x65, 0x00, 0x1A]) && !parse_off(&[0x55, 0x65, 0x64, 0x02]));
         assert_eq!(settle(&mut last, Some(None), 100_001), Some(None));
         assert_eq!(settle(&mut last, None, 100_002), Some(None));
+    }
+
+    #[test]
+    fn frames_the_v9_turbo_sends_by_itself() {
+        // #1305: switched off, then on again (first another status frame, then the level).
+        let mut last = Some(Some(((100, false, false), 1)));
+        for (frame, expected) in
+            [([0x55, 0x65, 0x00, 0x1A], Some(None)), ([0x55, 0x11, 0x02, 0x00], Some(None)), ([0x55, 0x65, 0x64, 0x02], Some(Some(((100, false, false), 9))))]
+        {
+            assert_eq!(settle(&mut last, said(&frame), 9), expected);
+        }
     }
 
     #[test]
