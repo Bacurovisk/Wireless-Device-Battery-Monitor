@@ -16,6 +16,7 @@ An ultra-lightweight Rust program: <b>about 2 MB of RAM</b> without add-ons.<br>
 <img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="GPL-3.0">
 <a href="https://discord.gg/aVp2E7a9tb"><img src="https://img.shields.io/badge/chat-Discord-5865F2?logo=discord&logoColor=white" alt="Discord"></a>
 <a href="https://ferloom.lol/donate"><img src="https://img.shields.io/badge/support-donate-191C1F" alt="Support BatteryHub"></a>
+<a href="https://ko-fi.com/ferloom"><img src="https://img.shields.io/badge/Ko--fi-ferloom-FF5E5B?logo=kofi&logoColor=white" alt="Ko-fi"></a>
 </p>
 
 <h3 align="center">
@@ -287,8 +288,9 @@ BatteryHub is free and stays free. It is made in our spare time, and every new d
 If BatteryHub is useful to you, a small tip helps a lot: it **lets ferloom spend more time on it, so new devices and updates come faster**. Any amount is appreciated, thank you!
 
 <p align="center">
-<a href="https://ferloom.lol/donate"><img src="https://img.shields.io/badge/Donate-Support%20BatteryHub-191C1F?style=for-the-badge" alt="Support BatteryHub" height="40"></a><br>
-<sub>Opens <a href="https://ferloom.lol/donate">ferloom.lol/donate</a></sub>
+<a href="https://ferloom.lol/donate"><img src="https://img.shields.io/badge/Donate-Support%20BatteryHub-191C1F?style=for-the-badge" alt="Support BatteryHub" height="40"></a>
+<a href="https://ko-fi.com/ferloom"><img src="https://img.shields.io/badge/Ko--fi-Buy%20me%20a%20coffee-FF5E5B?style=for-the-badge&logo=kofi&logoColor=white" alt="Ko-fi" height="40"></a><br>
+<sub>Opens <a href="https://ferloom.lol/donate">ferloom.lol/donate</a> or <a href="https://ko-fi.com/ferloom">ko-fi.com/ferloom</a></sub>
 </p>
 
 Not able to tip? Reporting a device, testing a new version or sharing BatteryHub helps just as much.
