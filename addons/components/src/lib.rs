@@ -276,8 +276,16 @@ pub unsafe extern "C" fn bh_addon_run(folder: *const u16, len: usize, ctx: *mut 
     let host = Host { ctx, poll, emit };
     shared::watch_panics("components");
     shared::log("components", "started");
-    if helper::installed() != shared::flag("Admin", false) {
-        shared::keep("Admin", if helper::installed() { "1" } else { "" });
+    if helper::installed() {
+        shared::keep("Admin", "1");
+    } else if shared::flag("Admin", false) {
+        // The driver went away without the add-on (BatteryHub was uninstalled, say) and the switch
+        // stayed on: it is offered again. `Admin` goes with the answer.
+        if wanted().cpu_temp && cputemp::read().is_none() {
+            set_up();
+        } else {
+            shared::keep("Admin", "");
+        }
     }
     *seen() = Some(Seen::default());
     let mut reader = Reader::default();
@@ -407,6 +415,7 @@ fn set_up() {
         // Declined, or it did not work: there is nothing to show, so its switch is off again.
         if done != Some(0) {
             shared::set_number("ShowCpuTemp", 0);
+            shared::keep("Admin", if helper::installed() { "1" } else { "" });
         }
         match done {
             Some(0) => shared::set_number("Admin", 1),
