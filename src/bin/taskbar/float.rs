@@ -778,7 +778,9 @@ fn move_on(a: &mut App, bar: HWND, key: &str, to: To) {
         .chain(others.iter().zip(spots).map(|(o, x)| (o.0, if o.1 < slot + w && o.1 + o.2 > slot { x } else { o.1 }, o.2)))
         .collect();
     let saved = a.free_xs(bar, &all);
-    for ((h, ..), (free_x, dock)) in all.into_iter().zip(saved) {
+    // One that only stands here for lack of room keeps its own place.
+    let guests: Vec<HWND> = others.iter().filter(|o| a.stands_in(bar, o.0, o.1, o.2, &a.layout_of(o.0))).map(|o| o.0).collect();
+    for ((h, ..), (free_x, dock)) in all.into_iter().zip(saved).filter(|m| !guests.contains(&m.0.0)) {
         a.note_layout(h, true, |l| (l.side, l.free_x, l.offset, l.dock) = (SIDE_FREE, free_x, 0, dock));
     }
 }
@@ -1217,6 +1219,9 @@ fn close_gap(a: &mut App, strip: HWND, before: &[(HWND, i32, i32, Layout)]) {
     moved.iter().for_each(|&(i, x)| spots[i].1 = x);
     let saved = a.free_xs(bar, &spots);
     for (i, _) in moved {
+        if a.stands_in(bar, others[i].0, others[i].1, others[i].2, &others[i].3) {
+            continue;
+        }
         a.note_layout(spots[i].0, true, |l| (l.side, l.free_x, l.dock) = (SIDE_FREE, saved[i].0, saved[i].1));
     }
 }

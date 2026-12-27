@@ -1066,6 +1066,8 @@ struct App {
     /// Widgets with no room where they were put, and how far they have fallen: 1 by the clock, 2 on
     /// the left, 3 by the icons, 4 into the notification area.
     fell_right: RefCell<HashMap<isize, u8>>,
+    /// The icons each taskbar had when its widgets without room last looked for one.
+    icons_then: HashMap<isize, Vec<(i32, i32)>>,
     /// The widgets shown as notification-area icons now.
     sensor_tray: RefCell<HashSet<isize>>,
     /// Width a squeezed widget would have in the style the user chose.
@@ -3260,6 +3262,31 @@ impl App {
         self.sensor_tray.borrow_mut().clear();
     }
 
+    /// Taskbar icons came or went: the widgets there that stand elsewhere for lack of room try their
+    /// own place again. (One in the notification area keeps its icon until it has found room: the
+    /// icon going and coming would count as such a change itself.)
+    fn icons_moved(&mut self) {
+        let fallen = |a: &Self, h: HWND| a.fell_right.borrow().contains_key(&(h.0 as isize));
+        let bars: HashSet<isize> = self.sensor_strips.iter().filter(|m| fallen(self, m.1)).map(|m| m.0.0 as isize).collect();
+        self.icons_then.retain(|bar, _| bars.contains(bar));
+        for bar in bars {
+            let taskbar = HWND(bar as *mut c_void);
+            if !self.icons_known(taskbar) {
+                continue;
+            }
+            let now = self.icon_spans(taskbar, self.bar_span(taskbar).0);
+            if self.icons_then.insert(bar, now.clone()).is_some_and(|then| then != now) {
+                self.look_again(taskbar);
+            }
+        }
+    }
+
+    /// The widgets on `bar` that stand elsewhere for lack of room try their own place again.
+    fn look_again(&self, bar: HWND) {
+        let there: HashSet<isize> = self.sensor_strips.iter().filter(|m| m.0 == bar).map(|m| m.1.0 as isize).collect();
+        self.fell_right.borrow_mut().retain(|h, _| !there.contains(h));
+    }
+
     /// The rows on the taskbars that their add-ons draw, as far as they are seen now.
     fn drawn_rows(&self) -> Vec<(HWND, drawn::Slot)> {
         let mut all: Vec<(HWND, drawn::Slot)> = self.sensor_strips.iter().filter_map(|m| Some((m.1, *self.sensor_kinds.get(&(m.1.0 as isize))?))).filter(|m| drawn::draws(m.1)).collect();
@@ -3401,6 +3428,7 @@ impl App {
 
     /// Places the sensors' widgets.
     fn place_sensors(&mut self) {
+        self.icons_moved();
         for (bar, strip) in self.sensor_strips.clone() {
             self.place_widget(bar, strip);
         }
@@ -4121,11 +4149,26 @@ impl App {
         let shown = unsafe { IsWindowVisible(strip).as_bool() };
         let fits = self.fits_at(bar, br, left, top, w, right, lay, shown)?;
         let lk = self.look_for_bar(bar);
-        let (now, room) = squeeze_step(!(lk.ring && !lk.ring_percent && !lk.ring_values && !lk.show_bar), squeezed, fits, || {
+        let can_squeeze = !(lk.ring && !lk.ring_percent && !lk.ring_values && !lk.show_bar);
+        // An add-on's or a device's widget looks for another place first, as wide as it is; only
+        // with room nowhere it becomes rings, and as those it looks again from its own place on.
+        if self.is_sensor(strip) && !fits && !squeezed {
+            if !can_squeeze || self.fell_right.borrow().get(&key).copied().unwrap_or(0) < self.last_fall(strip) {
+                return Some(false);
+            }
+            dbg_log(&format!("widget {key:X}: drawn as rings for lack of room: true"));
+            self.squeezed.borrow_mut().insert(key, Instant::now());
+            self.resqueezed.borrow_mut().push(strip);
+            unsafe {
+                let _ = PostMessageW(Some(self.main), WM_RESQUEEZE, WPARAM(0), LPARAM(0));
+            }
+        }
+        // Not drawn as rings yet: its width still is the old one.
+        if self.is_sensor(strip) && self.resqueezed.borrow().contains(&strip) {
+            return None;
+        }
+        let (now, room) = squeeze_step(can_squeeze, squeezed, fits, || {
             if !squeezed {
-                if self.is_sensor(strip) {
-                    return Some(true);
-                }
                 let width = self.ring_width(strip, bar, lk)?;
                 let left = self.spot_left(strip, bar, br, right, width, s, lay)?;
                 return self.fits_at(bar, br, left, top, width, right, lay, shown);
@@ -4153,6 +4196,12 @@ impl App {
             }
         }
         Some(room)
+    }
+
+    /// The last place a widget without room is tried at: by the clock (1), left, by the icons, and
+    /// once more by the clock. A device's own is tried again at the next tick.
+    fn last_fall(&self, strip: HWND) -> u8 {
+        if self.device_strips.get(&(strip.0 as isize)).is_some_and(|k| !k.starts_with("addon:")) { 1 } else { 4 }
     }
 
     /// Horizontal taskbar: the devices side by side, `bar_h` high.
@@ -5150,8 +5199,13 @@ impl App {
             let _ = windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture();
         }
         let bar = self.bar_of(strip);
-        self.moving_mates.clear();
         let all = std::mem::take(&mut self.moving_from);
+        let block: Vec<HWND> = std::iter::once(strip).chain(self.moving_mates.drain(..).map(|m| m.0)).collect();
+        // Those that only stand here for lack of room keep their own place, unless dragged.
+        let guests: Vec<HWND> = all.iter().filter(|f| !(keep && block.contains(&f.0)) && self.stands_in(bar, f.0, f.1, f.2, &f.3)).map(|f| f.0).collect();
+        if keep {
+            self.fell_right.borrow_mut().retain(|h, _| !block.contains(&HWND(*h as *mut c_void)));
+        }
         self.moved_at = None;
         // Let go over the icons: the nearest free place, and that is where it stays.
         let (br, right) = self.bar_span(bar);
@@ -5176,8 +5230,14 @@ impl App {
         let mut row: Vec<(i32, i32, HWND)> = places.iter().map(|p| (p.1, p.1 + p.2, p.0)).collect();
         row.sort_by_key(|r| r.0);
         let went = |r: &(i32, i32, HWND)| r.2 == strip || all.iter().any(|f| f.0 == r.2 && (f.1 - r.0).abs() > 1);
-        let stay: Vec<HWND> = row.chunk_by(|a, b| b.0 - a.1 <= near).filter(|r| !r.iter().any(went)).flatten().map(|r| r.2).collect();
+        let stay: Vec<HWND> = row.chunk_by(|a, b| b.0 - a.1 <= near).filter(|r| !r.iter().any(went)).flatten().map(|r| r.2).chain(guests).collect();
         for (h, _, _, before) in &all {
+            if self.fell_right.borrow().contains_key(&(h.0 as isize)) {
+                // `before` is where it fell to: its saved place is read again.
+                let key = self.sensor_strip_key(*h);
+                self.sensor_lays.borrow_mut().remove(&key);
+                continue;
+            }
             let mut now = if keep && !stay.contains(h) { self.layout_of(*h) } else { before.clone() };
             if keep && !stay.contains(h) && let Some(i) = places.iter().position(|m| m.0 == *h) {
                 (now.free_x, now.dock) = saved[i];
@@ -5319,6 +5379,27 @@ impl App {
         (with_ends(self.icon_spans(bar, br), end.x, (END_GAP * bar_scale(bar)) as i32), end.x)
     }
 
+    /// The widget `h`, placed by `lay`, stands at `x` on `bar` only for lack of room: its own place is
+    /// on the icons or in another stretch of the taskbar. That place stays the saved one, whatever is
+    /// saved for the widgets around it.
+    fn stands_in(&self, bar: HWND, h: HWND, x: i32, w: i32, lay: &Layout) -> bool {
+        if self.fell_right.borrow().contains_key(&(h.0 as isize)) {
+            return true;
+        }
+        if lay.side != SIDE_FREE || matches!(lay.dock, DOCK_BEFORE | DOCK_AFTER) {
+            return false;
+        }
+        let on = if self.follows_main(bar) { self.taskbar } else { bar };
+        let ((walls, end), s) = (self.room_on(on), self.bar_target(on).s);
+        let mut own = held_x(lay.free_x, lay.dock, w, (&walls, end), s);
+        if on == bar {
+            return elsewhere(own, x, w, &walls, end);
+        }
+        own = self.carried_to(on, bar, &[(own, w)])[0];
+        let (walls, end) = self.room_on(bar);
+        elsewhere(own, x, w, &walls, end)
+    }
+
     /// Places (left, width) of widgets on the taskbar `from` as they are on `to`.
     fn carried_to(&self, from: HWND, to: HWND, items: &[(i32, i32)]) -> Vec<i32> {
         let ((a, a_end), (b, b_end)) = (self.room_on(from), self.room_on(to));
@@ -5434,7 +5515,9 @@ impl App {
             let wants = carry(&mut there, &|f| f.2);
             rows_closed(&there, near, &wants, settle_as(&plan, &wants, &blocks, end, snap), end)
         } else {
-            settle(&there, &blocks, end, snap)
+            // Which gap each goes to does not change with a digit more or less.
+            let plan: Vec<(i32, i32)> = free.iter().map(|f| (f.1, if self.squeezed.borrow().contains_key(&(f.0.0 as isize)) { f.2 } else { widest(f.0, f.2) })).collect();
+            settle_as(&plan, &there, &blocks, end, snap)
         };
         dragged.extend(free.iter().zip(spots).map(|(f, x)| (f.0, x, f.2)));
         dragged
@@ -6450,13 +6533,13 @@ impl App {
             if !sensor {
                 self.rooms.borrow_mut().insert(bar.0 as isize, room);
             }
-            if room && self.device_strips.contains_key(&(strip.0 as isize)) {
+            if room && sensor {
                 self.sensor_tray.borrow_mut().remove(&(strip.0 as isize));
             }
             // No room where it was put: it stands by the clock rather than vanishes.
             // The next place to try: by the clock, left, by the icons, and last the notification area.
             let fallen = self.fell_right.borrow().get(&(strip.0 as isize)).copied().unwrap_or(0);
-            let last = if self.device_strips.get(&(strip.0 as isize)).is_some_and(|k| !k.starts_with("addon:")) { 1 } else { 4 };
+            let last = self.last_fall(strip);
             if !room && sensor && fallen < last {
                 self.fell_right.borrow_mut().insert(strip.0 as isize, fallen + 1);
                 return true;
@@ -6639,7 +6722,9 @@ impl App {
         let mut keys: Vec<K> = out.iter().filter_map(|h| strips.get(h)).cloned().collect();
         keys.sort();
         keys.dedup();
-        keys.retain(|k| strips.iter().all(|(h, d)| d != k || out.contains(h)));
+        // Where it is switched off (another monitor) its window has nothing in it.
+        let drawn = |h: &isize| self.views.get(h).is_some_and(|v| !v.gone && v.size.cx > 1);
+        keys.retain(|k| strips.iter().all(|(h, d)| d != k || out.contains(h) || !drawn(h)));
         keys
     }
 
@@ -8840,6 +8925,7 @@ impl App {
         // A taskbar that follows the main one has no places of its own to keep.
         bars.extend(self.mirrors.iter().map(|m| m.0).filter(|&b| !self.follows_main(b)));
         let before: Vec<_> = bars.iter().map(|&b| (b, self.widgets_on(b))).collect();
+        let guests: Vec<HWND> = before.iter().flat_map(|b| b.1.iter().map(move |m| (b.0, m))).filter(|(b, m)| self.stands_in(*b, m.0, m.1, m.2, &self.layout_of(m.0))).map(|(_, m)| m.0).collect();
         let keys: HashMap<isize, Rc<str>> = before.iter().flat_map(|b| &b.1).filter(|m| self.is_sensor(m.0)).map(|m| (m.0.0 as isize, self.sensor_strip_key(m.0))).collect();
         change(self);
         self.paint_sensors();
@@ -8862,7 +8948,7 @@ impl App {
             let held: Vec<(HWND, i32, i32)> = was.iter().zip(new.iter().zip(&widths)).filter(|m| *m.1.1 > 0).map(|(m, (&x, &w))| (m.0, x, w)).collect();
             let saved: HashMap<isize, (i32, u32)> = held.iter().map(|m| m.0.0 as isize).zip(self.free_xs(bar, &held)).collect();
             for ((h, left, w), (x, now)) in was.iter().zip(new.into_iter().zip(widths.iter().copied())) {
-                if now == 0 || (x, now) == (*left, *w) || self.layout_of(*h).side != SIDE_FREE {
+                if now == 0 || (x, now) == (*left, *w) || self.layout_of(*h).side != SIDE_FREE || guests.contains(h) {
                     continue;
                 }
                 let Some(&place) = saved.get(&(h.0 as isize)) else { continue };
@@ -8935,7 +9021,8 @@ impl App {
         spots[r] = (a.0, a.1 + b.2 + gap, a.2);
         // All of them where they are now, or the ones placed by themselves would reflow.
         let saved = self.free_xs(bar, &spots);
-        for ((h, ..), (free, dock)) in spots.into_iter().zip(saved) {
+        let guests: Vec<HWND> = widgets.iter().filter(|m| m.0 != a.0 && m.0 != b.0 && self.stands_in(bar, m.0, m.1, m.2, &self.layout_of(m.0))).map(|m| m.0).collect();
+        for ((h, ..), (free, dock)) in spots.into_iter().zip(saved).filter(|m| !guests.contains(&m.0.0)) {
             self.note_layout(h, true, |l| (l.side, l.free_x, l.dock) = (SIDE_FREE, free, dock));
         }
         self.last_place = Default::default();
@@ -13286,6 +13373,13 @@ fn stretches(blocks: &[(i32, i32)], end: i32) -> Vec<(i32, i32)> {
     gaps(blocks, end).into_iter().filter(|g| g.1 - g.0 >= 24).collect()
 }
 
+/// A widget `w` wide whose own place is `own` stands at `x` in another stretch than that.
+fn elsewhere(own: i32, x: i32, w: i32, blocks: &[(i32, i32)], end: i32) -> bool {
+    let open = stretches(blocks, end);
+    let at = |x: i32| open.iter().position(|g| (g.0..=g.1).contains(&(x + w / 2)));
+    at(own) != at(x)
+}
+
 /// The x of a widget `w` wide put somewhere by hand (see `held_by`).
 fn held_x(free_x: i32, dock: u32, w: i32, (blocks, end): (&[(i32, i32)], i32), s: f32) -> i32 {
     let px = (free_x as f32 * s).round() as i32;
@@ -13765,8 +13859,9 @@ fn close_up(order: &[usize], items: &[(i32, i32)], x: &mut [i32], from: i32, to:
 }
 
 /// Where widgets that want to be at `items` (left, width; the most important first) stand between
-/// 0 and `end` clear of `blocks` and of each other: each in the nearest gap that still has room
-/// for it, in the order they wanted. None: no gap has.
+/// 0 and `end` clear of `blocks` and of each other: each in the nearest gap, in the order they
+/// wanted. From a gap too full for all, the one that would lie on the icons goes to the nearest gap
+/// that has room for it. None: no gap has.
 fn settle(items: &[(i32, i32)], blocks: &[(i32, i32)], end: i32, snap: i32) -> Vec<Option<i32>> {
     settle_as(items, items, blocks, end, snap)
 }
@@ -13776,11 +13871,30 @@ fn settle(items: &[(i32, i32)], blocks: &[(i32, i32)], end: i32, snap: i32) -> V
 fn settle_as(plan: &[(i32, i32)], items: &[(i32, i32)], blocks: &[(i32, i32)], end: i32, snap: i32) -> Vec<Option<i32>> {
     // (from, to, widgets in it)
     let mut gaps: Vec<(i32, i32, Vec<usize>)> = gaps(blocks, end).into_iter().map(|(a, b)| (a, b, Vec::new())).collect();
-    for (i, &(want, w)) in plan.iter().enumerate() {
-        let room = |g: &(i32, i32, Vec<usize>)| g.1 - g.0 - g.2.iter().map(|&k| plan[k].1).sum::<i32>() >= w;
-        if let Some(g) = gaps.iter_mut().filter(|g| room(g)).min_by_key(|g| (want.clamp(g.0, g.1 - w) - want).abs()) {
+    let room = |g: &(i32, i32, Vec<usize>)| g.1 - g.0 - g.2.iter().map(|&k| plan[k].1).sum::<i32>();
+    let nearest = |gaps: &mut Vec<(i32, i32, Vec<usize>)>, i: usize, fits: &dyn Fn(&(i32, i32, Vec<usize>)) -> bool| {
+        let (want, w) = plan[i];
+        if let Some(g) = gaps.iter_mut().filter(|g| fits(g)).min_by_key(|g| (want.clamp(g.0, g.1 - w) - want).abs()) {
             g.2.push(i);
         }
+    };
+    for i in 0..plan.len() {
+        nearest(&mut gaps, i, &|g| g.1 - g.0 >= plan[i].1);
+    }
+    let mut out_of_room = Vec::new();
+    let last = gaps.len().saturating_sub(1);
+    for (n, g) in gaps.iter_mut().enumerate() {
+        g.2.sort_by_key(|&i| 2 * plan[i].0 + plan[i].1);
+        // The icons are on the left of the last gap (the notification area on its right), on the
+        // right of any other.
+        let by_clock = n == last && g.0 > end - g.1;
+        while room(g) < 0 {
+            out_of_room.push(g.2.remove(if by_clock { 0 } else { g.2.len() - 1 }));
+        }
+    }
+    out_of_room.sort_unstable();
+    for i in out_of_room {
+        nearest(&mut gaps, i, &|g| room(g) >= plan[i].1);
     }
     let mut x: Vec<i32> = items.iter().map(|i| i.0).collect();
     let mut out = vec![None; items.len()];
@@ -14309,8 +14423,13 @@ extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
             WM_RESQUEEZE => {
                 // To rings for lack of room, or back: pops in like the menu's switch.
                 with_app(|a| {
+                    let changed = a.resqueezed.borrow().clone();
+                    for strip in changed.iter().filter(|&&h| a.squeezed.borrow().contains_key(&(h.0 as isize))) {
+                        a.fell_right.borrow_mut().remove(&(strip.0 as isize));
+                    }
                     a.paint();
-                    let changed = std::mem::take(&mut *a.resqueezed.borrow_mut());
+                    a.resqueezed.borrow_mut().retain(|h| !changed.contains(h));
+                    a.place_sensors();
                     for strip in changed {
                         if IsWindowVisible(strip).as_bool() {
                             a.start_pop(strip, false);
@@ -15444,6 +15563,35 @@ mod tests {
     }
 
     #[test]
+    fn the_widget_the_icons_run_into_is_the_one_that_moves() {
+        use super::settle;
+        // Seven from the left, the last ones listed first; the icons came 10 px too far left.
+        let widths = [59, 72, 97, 97, 62, 90, 90];
+        let mut x = 6;
+        let mut row: Vec<(i32, i32)> = widths.iter().map(|&w| { x += w; (x - w, w) }).collect();
+        row.reverse();
+        let blocks = [(0, 6), (563, 1356), (1535, 1914), (1914, 1920)];
+        let at = settle(&row, &blocks, 1920, 10);
+        assert_eq!(at[0], Some(1356), "{at:?}");
+        assert!(at[1..].iter().zip(&row[1..]).all(|(a, r)| *a == Some(r.0)), "{at:?}");
+        // The order they are listed in does not matter.
+        let other: Vec<(i32, i32)> = row.iter().rev().copied().collect();
+        assert!(settle(&other, &blocks, 1920, 10).iter().rev().eq(at.iter()));
+    }
+
+    #[test]
+    fn a_place_taken_for_lack_of_room_is_not_the_widgets_own() {
+        use super::elsewhere;
+        let icons = |from, to| [(0, 6), (from, to), (1742, 1744)];
+        // Its place is left of the icons and it stands right of them, also once they left it again.
+        assert!(elsewhere(476, 1473, 90, &icons(500, 1430), 1744));
+        assert!(elsewhere(476, 1473, 90, &icons(640, 1290), 1744));
+        // In its own stretch, there or pushed along a little: its own.
+        assert!(!elsewhere(476, 476, 90, &icons(640, 1290), 1744));
+        assert!(!elsewhere(476, 460, 90, &icons(640, 1290), 1744));
+    }
+
+    #[test]
     fn a_row_that_lost_a_widget_for_lack_of_room_closes_up() {
         use super::{carried, rows_closed, settle};
         // Six by the clock on a wide taskbar; on the narrow one only three fit there.
@@ -15500,9 +15648,9 @@ mod tests {
         assert_eq!(settle(&[(390, 80)], &icons, 1000, 10), [Some(320)]);
         // Pushed onto a neighbour, that one moves on and the order stays.
         assert_eq!(settle(&[(580, 80), (640, 50)], &icons, 1000, 10), [Some(600), Some(680)]);
-        // A full gap: the less important one goes to the other side, then nowhere.
-        assert_eq!(settle(&[(600, 80), (620, 80)], &icons, 700, 10), [Some(600), Some(320)]);
-        assert_eq!(settle(&[(600, 80), (620, 80)], &[(0, 600)], 700, 10), [Some(600), None]);
+        // A full gap: the one at the icons goes to their other side, then nowhere.
+        assert_eq!(settle(&[(600, 80), (620, 80)], &icons, 700, 10), [Some(320), Some(620)]);
+        assert_eq!(settle(&[(600, 80), (620, 80)], &[(0, 600)], 700, 10), [None, Some(620)]);
         // Two wanting the same place stand side by side.
         assert_eq!(settle(&[(600, 80), (600, 80)], &icons, 1000, 10), [Some(600), Some(680)]);
     }
@@ -15601,6 +15749,7 @@ mod tests {
         // The headset on both monitors, the mouse on the first.
         app.sensor_strips = vec![(h(1), h(11)), (h(2), h(12)), (h(1), h(13))];
         app.device_strips = HashMap::from([(11, "headset".to_string()), (12, "headset".to_string()), (13, "mouse".to_string())]);
+        app.views.insert(12, View { size: SIZE { cx: 60, cy: 48 }, ..Default::default() });
         app.sensor_tray.borrow_mut().insert(11);
         assert!(app.roomless(&app.device_strips).is_empty(), "the other monitor still shows it");
         app.sensor_tray.borrow_mut().insert(12);
@@ -15610,11 +15759,27 @@ mod tests {
     }
 
     #[test]
+    fn widgets_without_room_try_their_own_place_again_on_that_taskbar() {
+        let mut app = App::default();
+        let h = |n: isize| HWND(n as *mut c_void);
+        app.sensor_strips = vec![(h(1), h(11)), (h(1), h(12)), (h(2), h(13))];
+        app.fell_right.borrow_mut().extend([(11, 1), (12, 4), (13, 1)]);
+        app.sensor_tray.borrow_mut().insert(12);
+        app.look_again(h(1));
+        assert_eq!(*app.fell_right.borrow(), HashMap::from([(13, 1)]));
+        assert!(app.sensor_tray.borrow().contains(&12), "its icon stays until it has room");
+    }
+
+    #[test]
     fn an_add_ons_widget_gets_an_icon_only_with_no_room_on_any_taskbar() {
         let mut app = App::default();
         app.sensor_kinds = HashMap::from([(21, "gpu"), (22, "gpu"), (23, "mem")]);
+        app.views.insert(21, View { size: SIZE { cx: 90, cy: 48 }, ..Default::default() });
         app.sensor_tray.borrow_mut().insert(22);
         assert!(app.roomless(&app.sensor_kinds).is_empty(), "the main taskbar still shows it");
+        app.views.get_mut(&21).unwrap().size.cx = 1;
+        assert_eq!(app.roomless(&app.sensor_kinds), ["gpu"], "switched off there");
+        app.views.get_mut(&21).unwrap().size.cx = 90;
         app.sensor_tray.borrow_mut().insert(21);
         assert_eq!(app.roomless(&app.sensor_kinds), ["gpu"]);
     }
