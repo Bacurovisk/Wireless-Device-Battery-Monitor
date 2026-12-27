@@ -617,6 +617,7 @@ The report could not be saved. Please try again. = ไม่สามารถ�
 The report is saved as a file and its folder is open. On GitHub, check the issue, drag the file into it and press Submit. The issue is public: leave out anything private. = บันทึกรายงานเป็นไฟล์แล้วและเปิดโฟลเดอร์ไว้ ใน GitHub ให้ตรวจสอบ issue ลากไฟล์เข้าไป แล้วกด Submit issue เป็นสาธารณะ อย่าใส่ข้อมูลส่วนตัว
 The browser could not be opened. The report file is in the folder that just opened: send it from there. = เปิดเบราว์เซอร์ไม่ได้ ไฟล์รายงานอยู่ในโฟลเดอร์ที่เพิ่งเปิด: ส่งจากที่นั่น
 Hide the % sign = ซ่อนเครื่องหมาย %
+Smaller, grey % sign = เครื่องหมาย % เล็กลงและเป็นสีเทา
 
 # Sony ULT WEAR
 Copy Sony report = คัดลอกรายงาน Sony

@@ -136,6 +136,19 @@ fn reading_near(pts: &[Point], from: u64, to: u64, t: u64, slack: u64) -> Option
     stretch.iter().filter(taken).min_by_key(|p| p.t.abs_diff(t)).copied()
 }
 
+/// The faint dashed line over a time without readings, as far as `until`.
+pub(super) fn join(b: &mut Buffer, from: (f32, f32), to: (f32, f32), until: f32, s: f32, c: COLORREF, alpha: f32) {
+    let (dash, length) = (4.0 * s, (to.0 - from.0).hypot(to.1 - from.1));
+    let at = |d: f32| (from.0 + (to.0 - from.0) * d / length, from.1 + (to.1 - from.1) * d / length);
+    for i in 0..(length / (2.0 * dash)) as i32 {
+        // In the middle of its share, so that neither end touches a measured line.
+        let (start, end) = (at((2 * i) as f32 * dash + dash / 2.0), at((2 * i) as f32 * dash + dash * 1.5));
+        if end.0 <= until {
+            b.polyline(&[start, end], 1.2 * s, c, alpha);
+        }
+    }
+}
+
 impl Dash {
     /// Draws a chart into `plot`; its labels go to the left of it and below.
     pub(super) fn draw_chart(&mut self, b: &mut Buffer, plot: RECT, look: &Look) {
@@ -190,18 +203,9 @@ impl Dash {
         let drawn_to = plot.left as f32 + w as f32 * gui::ease_out(self.reveal.value());
         let width = (look.line * s).max(1.2);
         let aside = if look.spotlight.is_some() { 0.27 } else { 1.0 };
-        for gap in stretches.windows(2) {
-            let (Some(a), Some(b2)) = (gap[0].last(), gap[1].first()) else { continue };
-            let (from, to) = ((x(a.t), y(a.level)), (x(b2.t), y(b2.level)));
-            let (dash, length) = (4.0 * s, (to.0 - from.0).hypot(to.1 - from.1));
-            let at = |d: f32| (from.0 + (to.0 - from.0) * d / length, from.1 + (to.1 - from.1) * d / length);
-            for i in 0..(length / (2.0 * dash)) as i32 {
-                // In the middle of its share, so that neither end touches a measured line.
-                let (start, end) = (at((2 * i) as f32 * dash + dash / 2.0), at((2 * i) as f32 * dash + dash * 1.5));
-                if end.0 <= drawn_to {
-                    b.polyline(&[start, end], 1.2 * s, t.dim, 0.55 * aside);
-                }
-            }
+        let level_y = |level: f64| plot.bottom as f32 - h as f32 * level as f32 / 100.0;
+        for (from, to) in history::unread(self.series_of(look.which), look.from, look.to) {
+            join(b, (x(from.0), level_y(from.1)), (x(to.0), level_y(to.1)), drawn_to, s, t.dim, 0.55 * aside);
         }
         for stretch in &stretches {
             let parts = if look.power { runs(stretch) } else { vec![(false, stretch.clone())] };

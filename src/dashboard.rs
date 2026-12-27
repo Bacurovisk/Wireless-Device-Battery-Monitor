@@ -241,6 +241,15 @@ fn fingerprint(root_key: &str) -> u64 {
     }
     h.finish()
 }
+/// The page of the settings that "Change it" of a step opens.
+fn tour_page(step: usize) -> usize {
+    match step {
+        3 => preferences::APPEARANCE,
+        5 => 3, // My devices
+        _ => 0, // Widget
+    }
+}
+
 /// The welcome tour: glyph, title and text of each step.
 const TOUR: [(char, &str, &str); 8] = [
     ('\u{E83F}', n_("Welcome to BatteryHub"), n_("The batteries of your wireless devices, always in view. A quick tour shows you the most useful settings.")),
@@ -2544,18 +2553,21 @@ impl Dash {
         let Some(step) = self.tour else { return };
         let t = self.theme;
         let (w, h) = b.size();
-        let (cw, ch) = (self.px(300.0), self.px(120.0));
+        let (glyph, title, body) = TOUR[step];
+        let bf = self.fonts.get(self.px(12.0), 400, Face::Text);
+        let cw = self.px(300.0);
+        // As high as the text needs: some languages take a line or two more.
+        let text_h = b.wrapped_height(&tr(body), bf, cw - self.px(28.0));
+        let ch = self.px(40.0) + text_h + self.px(46.0);
         // It glides in from the right edge.
         let k = gui::ease_out((self.tour_at.elapsed().as_secs_f32() / 0.35).min(1.0));
         let r = rect(w - cw - self.px(20.0) + ((1.0 - k) * self.px(40.0) as f32) as i32, h - ch - self.px(20.0), cw, ch);
         b.card(r.left as f32, r.top as f32, cw as f32, ch as f32, self.px(14.0) as f32, t.card, gui::mix(t.stroke, t.accent, 0.5));
-        let (glyph, title, body) = TOUR[step];
         let tf = self.fonts.get(self.px(14.0), 600, Face::Text);
-        let bf = self.fonts.get(self.px(12.0), 400, Face::Text);
         let gf = self.fonts.get(self.px(18.0), 400, Face::Icons);
         b.text(&glyph.to_string(), gf, t.accent, rect(r.left + self.px(14.0), r.top + self.px(10.0), self.px(26.0), self.px(26.0)), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         b.text(&tr(title), tf, t.text, rect(r.left + self.px(46.0), r.top + self.px(10.0), cw - self.px(60.0), self.px(26.0)), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-        b.text(&tr(body), bf, t.dim, rect(r.left + self.px(14.0), r.top + self.px(40.0), cw - self.px(28.0), self.px(48.0)), DT_LEFT | DT_WORDBREAK);
+        b.text(&tr(body), bf, t.dim, rect(r.left + self.px(14.0), r.top + self.px(40.0), cw - self.px(28.0), text_h), DT_LEFT | DT_WORDBREAK);
         let back = rect(r.right - self.px(150.0) - self.px(12.0), r.bottom - self.px(34.0), self.px(150.0), self.px(26.0));
         gui::button(b, &mut self.fonts, &t, self.s, back, &tr("Back to the tour"), false, (self.hover == Some(ID_TOUR_RETURN)) as u8 as f32, true);
         self.hits.add(back, ID_TOUR_RETURN);
@@ -3563,9 +3575,8 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                             if let Some(step) = d.tour {
                                 d.tour_wait = Some((step, settings_fingerprint(), std::time::Instant::now()));
                                 d.tour_at = std::time::Instant::now();
-                                if !d.settings_open {
-                                    d.toggle_settings();
-                                }
+                                d.open_preferences(HWND::default(), 0);
+                                d.prefs.page = tour_page(step);
                                 d.under = None;
                                 d.start_anim();
                                 d.invalidate();
@@ -4579,6 +4590,22 @@ mod tests {
         // Without a device list (the keyboard tools window) the panel takes the whole width.
         let tools = Shell::new(900, 690, 1.0, 51, true);
         assert_eq!((tools.panel.left, tools.panel.right), (Shell::side(900, 1.0), 900 - Shell::side(900, 1.0)));
+    }
+
+    #[test]
+    fn the_tour_opens_the_page_it_speaks_of() {
+        for (step, page) in [(3, preferences::APPEARANCE), (4, 0), (5, 3)] {
+            let mut d = Dash::new(HWND::default(), DeviceStatus::default(), String::new(), Theme::dark(), 1.0, BATTERY_TAB);
+            d.tour = Some(step);
+            d.open_preferences(HWND::default(), 0);
+            d.prefs.page = tour_page(step);
+            assert!(d.settings_open && d.prefs.page == page);
+            // The card in the corner has its way back.
+            let mut b = Buffer::new(900, 700).unwrap();
+            d.tour_corner(&mut b);
+            let back = d.hits.rect_of(ID_TOUR_RETURN).expect("the way back");
+            assert_eq!(back.top, 700 - 20 - 34);
+        }
     }
 
     /// Pictures of the window with made-up devices, for looking at the layout without any device:

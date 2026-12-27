@@ -168,11 +168,8 @@ unsafe extern "system" fn fade_in(form: HWND, _: u32, id: usize, _: u32) {
         let _ = windows::Win32::UI::WindowsAndMessaging::SetLayeredWindowAttributes(form, COLORREF(0), (p * 255.0) as u8, windows::Win32::UI::WindowsAndMessaging::LWA_ALPHA);
         if p >= 1.0 {
             let _ = KillTimer(Some(form), id);
-            // Opaque again as an ordinary window: its children draw as always.
-            let style = GetWindowLongW(form, GWL_EXSTYLE) & !(WS_EX_LAYERED.0 as i32);
-            SetWindowLongW(form, GWL_EXSTYLE, style);
-            use windows::Win32::Graphics::Gdi::{RDW_ALLCHILDREN, RDW_INVALIDATE, RDW_UPDATENOW, RedrawWindow};
-            let _ = RedrawWindow(Some(form), None, None, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+            // It stays a layered window: GDI leaves its pixels without alpha, and where a tool that
+            // makes windows see-through (a Windhawk mod) is at work, an ordinary one was glass.
         }
     }
 }

@@ -617,6 +617,7 @@ The report could not be saved. Please try again. = Rapporten kunde inte sparas. 
 The report is saved as a file and its folder is open. On GitHub, check the issue, drag the file into it and press Submit. The issue is public: leave out anything private. = Rapporten är sparad som fil och dess mapp är öppen. Kontrollera ärendet på GitHub, dra in filen och tryck på Submit. Ärendet är offentligt: ta inte med något privat.
 The browser could not be opened. The report file is in the folder that just opened: send it from there. = Webbläsaren kunde inte öppnas. Rapportfilen finns i mappen som just öppnades: skicka den därifrån.
 Hide the % sign = Dölj %-tecknet
+Smaller, grey % sign = Mindre, grått %-tecken
 
 # Sony ULT WEAR
 Copy Sony report = Kopiera Sony-rapport

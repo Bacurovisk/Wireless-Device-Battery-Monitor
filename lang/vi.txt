@@ -617,6 +617,7 @@ The report could not be saved. Please try again. = Không thể lưu báo cáo. 
 The report is saved as a file and its folder is open. On GitHub, check the issue, drag the file into it and press Submit. The issue is public: leave out anything private. = Báo cáo đã được lưu thành tệp và thư mục của nó đang mở. Trên GitHub, hãy kiểm tra issue, kéo tệp vào và nhấn Submit. Issue là công khai: đừng đưa thông tin riêng tư vào.
 The browser could not be opened. The report file is in the folder that just opened: send it from there. = Không thể mở trình duyệt. Tệp báo cáo nằm trong thư mục vừa mở: hãy gửi từ đó.
 Hide the % sign = Ẩn dấu %
+Smaller, grey % sign = Dấu % nhỏ hơn, màu xám
 
 # Sony ULT WEAR
 Copy Sony report = Sao chép báo cáo Sony

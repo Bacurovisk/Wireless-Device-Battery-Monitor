@@ -617,6 +617,7 @@ The report could not be saved. Please try again. = Le rapport n'a pas pu être e
 The report is saved as a file and its folder is open. On GitHub, check the issue, drag the file into it and press Submit. The issue is public: leave out anything private. = Le rapport est enregistré dans un fichier et son dossier est ouvert. Sur GitHub, vérifiez le ticket, glissez-y le fichier et cliquez sur Submit. Le ticket est public : n'y mettez rien de privé.
 The browser could not be opened. The report file is in the folder that just opened: send it from there. = Le navigateur n'a pas pu s'ouvrir. Le fichier du rapport est dans le dossier qui vient de s'ouvrir : envoyez-le depuis là.
 Hide the % sign = Masquer le signe %
+Smaller, grey % sign = Signe % plus petit et gris
 
 # Sony ULT WEAR
 Copy Sony report = Copier le rapport Sony

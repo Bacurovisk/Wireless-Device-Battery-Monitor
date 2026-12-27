@@ -16,6 +16,8 @@ pub(super) use batteryhub::addons::draw::{BARE, CARD, HOVER, ICON, Picture, ROW}
 pub(super) type Slot = &'static str;
 /// The widgets there are, or their menu, changed.
 pub(super) const WM_CHANGED: u32 = WM_APP + 39;
+/// An add-on's device has another value: nothing came, went or has to move.
+pub(super) const WM_VALUE: u32 = WM_APP + 45;
 /// Some widget an add-on draws has another picture now.
 pub(super) const WM_FRAME: u32 = WM_APP + 40;
 
@@ -106,6 +108,12 @@ pub(super) fn known(mut now: Vec<Widget>) -> bool {
         now.iter().filter(|w| !was.iter().any(|o| o.key == w.key)).for_each(|w| turned_on(w.name_on_bar()));
     }
     was != now
+}
+
+/// The tests share one list of widgets and run at the same time: each adds its own.
+#[cfg(test)]
+pub(super) fn known_in_tests(keys: &[&'static str]) {
+    lock(&WIDGETS).extend(keys.iter().map(|key| Widget { key, id: "x", name: String::new(), draw: true, glyph: 'x', setting: None, card: None, device: None, copy: false }));
 }
 
 /// The copies there were stay, behind the widgets they are of, while those are there.

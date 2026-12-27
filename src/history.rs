@@ -558,6 +558,18 @@ pub fn segments(pts: &[Point], from: u64, to: u64) -> Vec<Vec<Point>> {
     out
 }
 
+/// Where nothing was read between `from` and `to`: time and level at both ends of each gap. One
+/// that began before `from` starts there, on the straight line between its readings.
+pub fn unread(pts: &[Point], from: u64, to: u64) -> Vec<((u64, f64), (u64, f64))> {
+    let gaps = pts.windows(2).filter(|w| w[1].starts() && w[1].t > from.max(w[0].t) && w[1].t <= to);
+    gaps.map(|w| {
+        let (a, b) = ((w[0].t, f64::from(w[0].level)), (w[1].t, f64::from(w[1].level)));
+        let start = a.0.max(from);
+        ((start, a.1 + (b.1 - a.1) * (start - a.0) as f64 / (b.0 - a.0) as f64), b)
+    })
+    .collect()
+}
+
 /// A level held this long stays flat in a curve; shorter plateaus are crossed on a slope.
 const FLAT_SECS: u64 = 3600;
 
@@ -600,6 +612,14 @@ pub fn curve_at(line: &[(Point, f64)], t: u64) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn time_without_readings_is_joined_from_the_last_level_to_the_next() {
+        let p = |t, level, flags| Point { t, level, flags };
+        let pts = [p(0, 90, START), p(100, 80, 0), p(300, 60, START), p(400, 50, 0), p(500, 35, START), p(900, 20, START)];
+        assert_eq!(unread(&pts, 200, 600), [((200, 70.0), (300, 60.0)), ((400, 50.0), (500, 35.0))]);
+        assert!(unread(&pts[..2], 0, 600).is_empty(), "read all the time");
+    }
 
     #[test]
     fn curve_slopes_between_changes_and_keeps_long_plateaus_flat() {

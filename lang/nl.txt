@@ -617,6 +617,7 @@ The report could not be saved. Please try again. = Het rapport kon niet worden o
 The report is saved as a file and its folder is open. On GitHub, check the issue, drag the file into it and press Submit. The issue is public: leave out anything private. = Het rapport is als bestand opgeslagen en de map is geopend. Controleer op GitHub het issue, sleep het bestand erheen en klik op Submit. Het issue is openbaar: laat niets privés weg.
 The browser could not be opened. The report file is in the folder that just opened: send it from there. = De browser kon niet worden geopend. Het rapportbestand staat in de zojuist geopende map: verstuur het vanaf daar.
 Hide the % sign = %-teken verbergen
+Smaller, grey % sign = Kleiner, grijs %-teken
 
 # Sony ULT WEAR
 Copy Sony report = Sony-rapport kopiëren

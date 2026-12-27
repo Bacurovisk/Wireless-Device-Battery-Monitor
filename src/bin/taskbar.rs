@@ -439,6 +439,7 @@ const ID_CHECK_UPDATES: usize = 4;
 const ID_REQUEST: usize = 5;
 const ID_FEEDBACK: usize = 21;
 const ID_HIDE_SIGN: usize = 22;
+const ID_SMALL_SIGN: usize = 24;
 const ID_AUTOSTART: usize = 6;
 const ID_AUTO_UPDATE: usize = 7;
 const ID_BACKGROUND: usize = 8;
@@ -822,6 +823,8 @@ struct App {
     text_bold: bool,
     /// The "%" sign left off the levels on the taskbar (just the number).
     hide_sign: bool,
+    /// The "%" smaller and fainter than its number.
+    small_sign: bool,
     /// Ring power transitions: from which bolt colour to which, including 100% (blue) and unplug.
     ring_charge: HashMap<String, RingAnim>,
     /// Show a small connection badge (dongle, Bluetooth, Wi-Fi, cable) next to each device.
@@ -1639,9 +1642,9 @@ struct Mask {
 /// Reserve the width of the digits currently displayed: the widgets beside it do not move with every
 /// other digit, only with one more or one less, and `slide_mask` eases that. The text stays against
 /// the icon.
-fn sensor_mask(m: Mask, label: &str, font: HFONT, light: bool) -> Mask {
+fn sensor_mask(m: Mask, label: &str, font: HFONT, light: bool, small: bool) -> Mask {
     let sample: String = label.chars().map(|c| if c.is_ascii_digit() { '8' } else { c }).collect();
-    let template = mask(&sample, font, light);
+    let template = level_text(&sample, font, light, small);
     let (w, h) = (m.w.max(template.w), m.h.max(template.h));
     if (w, h) == (m.w, m.h) {
         return m;
@@ -1738,6 +1741,49 @@ fn mask(text: &str, font: HFONT, dark_on_light: bool) -> Mask {
 /// font share their baseline (the cards line up texts of different fonts by it).
 fn line_mask(text: &str, font: HFONT, dark_on_light: bool) -> Mask {
     cached_mask((font.0 as isize, dark_on_light, format!("\u{1}{text}")), || draw_mask(text, font, dark_on_light, true))
+}
+
+/// A level's text; `small`: its "%" at 60 % of the size, near the top of the number and fainter,
+/// whatever colour the level has.
+fn level_text(text: &str, font: HFONT, dark_on_light: bool, small: bool) -> Mask {
+    if !small || !text.contains('%') {
+        return mask(text, font, dark_on_light);
+    }
+    cached_mask((font.0 as isize, dark_on_light, format!("\u{2}{text}")), || {
+        let mut look = LOGFONTW::default();
+        unsafe { GetObjectW(HGDIOBJ(font.0), size_of::<LOGFONTW>() as i32, Some(&mut look as *mut _ as *mut c_void)) };
+        look.lfHeight = look.lfHeight * 3 / 5;
+        look.lfWeight = 600;
+        let tiny = unsafe { CreateFontIndirectW(&look) };
+        let mut sign = draw_mask("%", tiny, dark_on_light, false);
+        let _ = unsafe { DeleteObject(HGDIOBJ(tiny.0)) };
+        sign.a.iter_mut().for_each(|a| *a = (*a as u32 * 3 / 5) as u8);
+        // (x, y, what): two buds have a "%" each.
+        let (mut parts, mut x, mut h) = (Vec::new(), 0, sign.h);
+        for piece in text.split_inclusive('%') {
+            let number = draw_mask(piece.trim_end_matches('%').trim(), font, dark_on_light, false);
+            if piece.starts_with(' ') {
+                x += number.h / 2;
+            }
+            h = h.max(number.h);
+            let (w, top) = (number.w, number.h / 12);
+            parts.push((x, 0, number));
+            x += w;
+            if piece.ends_with('%') {
+                x += (sign.h / 6).max(1);
+                parts.push((x, top, sign.clone()));
+                x += sign.w;
+            }
+        }
+        let mut a = vec![0; (x * h) as usize];
+        for (left, top, m) in parts {
+            for row in 0..m.h.min(h - top) {
+                let to = ((top + row) * x + left) as usize;
+                a[to..to + m.w as usize].copy_from_slice(&m.a[(row * m.w) as usize..((row + 1) * m.w) as usize]);
+            }
+        }
+        Mask { w: x, h, a }
+    })
 }
 
 fn draw_mask(text: &str, font: HFONT, dark_on_light: bool, whole_line: bool) -> Mask {
@@ -3445,7 +3491,7 @@ impl App {
         if self.digits.get(id).is_some_and(|c| c.going(Instant::now()) && c.from.chars().count() != c.to.chars().count()) {
             return m;
         }
-        sensor_mask(m, &self.signed(text), font, light)
+        sensor_mask(m, &self.signed(text), font, light, self.small_sign)
     }
 
     /// The heights of the compact style's two lines, the same for every widget, so that the levels of
@@ -3466,15 +3512,22 @@ impl App {
         let last = self.digit_values.insert(id.to_string(), value).unwrap_or(value);
         if c.to != text {
             c.up = value >= last;
+            // Changed again before the last change was over (a volume turned quickly): shown at once,
+            // or the old number would start to roll over and over and the new one never be seen.
+            let quick = now.saturating_duration_since(c.at).as_secs_f32() * 1000.0 < LEVEL_MS;
             c.from = std::mem::replace(&mut c.to, text.into());
+            if quick {
+                c.from.clone_from(&c.to);
+            }
             c.at = now;
         }
-        let new = mask(text, font, light);
+        let small = self.small_sign;
+        let new = level_text(text, font, light, small);
         if !c.going(now) {
             return new;
         }
         let (from, up, p) = (c.from.clone(), c.up, c.progress(now));
-        slide_mask(&mask(&from, font, light), &new, up, p)
+        slide_mask(&level_text(&from, font, light, small), &new, up, p)
     }
 
     /// Some level is still on its way to a new value.
@@ -3791,11 +3844,15 @@ impl App {
                 let own = said.icon.and_then(|i| i.1).map_or(own, |c| rgb((c >> 16) as u8, (c >> 8) as u8, c as u8));
                 let mix = |shift: u32| ((((own.0 >> shift) & 0xFF) as f32 * (1.0 - t) + ((red.0 >> shift) & 0xFF) as f32 * t).round() as u32) << shift;
                 let color = windows::Win32::Foundation::COLORREF(mix(0) | mix(8) | mix(16));
-                // Both glyphs in one box: the other one may be wider, and the widget would jump.
                 let font = if self.ring { ring_font } else { icons };
                 let [on, off] = [false, true].map(|alt| said_icon(d, &said, alt, font, light));
-                let (bw, bh) = (on.w.max(off.w), on.h.max(off.h));
-                let from = if t < 0.5 { on } else { off };
+                // As wide as the icon that shows: a crossed out one is wider, and room kept for it
+                // looked like a gap beside the other widgets. On the way it eases over the wider one.
+                let (most, first) = (on.w.max(off.w), t < 0.5);
+                let ease = |from: i32, to: i32, p: f32| from + ((to - from) as f32 * p).round() as i32;
+                let bw = if first { ease(on.w, most, 2.0 * t) } else { ease(most, off.w, 2.0 * t - 1.0) };
+                let bh = on.h.max(off.h);
+                let from = if first { on } else { off };
                 let mut icon = Mask { w: bw, h: bh, a: vec![0; (bw * bh) as usize] };
                 for y in 0..from.h {
                     let (to, at) = (((y + (bh - from.h) / 2) * bw + (bw - from.w) / 2) as usize, (y * from.w) as usize);
@@ -6943,6 +7000,10 @@ impl App {
             }
             self.glides.borrow_mut().retain(|g| g.strip != self.strip);
             let _ = SetWindowPos(self.strip, Some(HWND_TOP), to.x, top, self.mv.size.cx, self.mv.size.cy, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            // As in show_mirror_at: the move can drop what it shows, until the mouse left it.
+            if !self.popping(self.strip) {
+                self.push(self.strip);
+            }
         }
     }
 
@@ -9287,6 +9348,7 @@ impl App {
     fn sync_addon_devices(&mut self) {
         let want = addon_host::devices_with_devices();
         let mut changed: Vec<String> = Vec::new();
+        let mut came = false;
         for s in &want {
             match self.devices.get_mut(&s.key) {
                 Some(t) if t.status.level_text != s.level_text || t.status.name != s.name => {
@@ -9299,6 +9361,7 @@ impl App {
                     self.devices.insert(s.key.clone(), Tracked { reported: s.name.clone(), status: s.clone(), seen: Instant::now() });
                     settings::apply_order(&mut self.order, &self.saved_order);
                     changed.push(s.key.clone());
+                    came = true;
                 }
             }
         }
@@ -9311,9 +9374,13 @@ impl App {
             return;
         }
         self.card_cache.clear();
-        self.last_place = Default::default();
-        self.paint();
-        self.place();
+        if came || !gone.is_empty() {
+            self.last_place = Default::default();
+            self.paint();
+            self.place();
+        } else {
+            self.paint(); // places it, too, when its width is another
+        }
         // A card that is open over one of them says the new state at once.
         if self.card_anim.content.as_ref().is_some_and(|c| changed.contains(&c.key)) {
             self.refresh_open_card(false);
@@ -9856,6 +9923,7 @@ impl App {
         self.text_size = batteryhub::util::reg_get_dword(SETTINGS_KEY, "TextSize").filter(|&v| (10..=20).contains(&v)).unwrap_or(TEXT_SIZE_DEFAULT);
         self.text_bold = batteryhub::util::reg_get_dword(SETTINGS_KEY, "TextBold").unwrap_or(0) != 0;
         self.hide_sign = batteryhub::util::reg_get_dword(SETTINGS_KEY, "HideSign").unwrap_or(0) != 0;
+        self.small_sign = batteryhub::util::reg_get_dword(SETTINGS_KEY, "SmallSign").unwrap_or(0) != 0;
         self.connection_icons = batteryhub::util::reg_get_dword(SETTINGS_KEY, "ConnectionIcons").unwrap_or(0) != 0;
         self.voice_enabled = batteryhub::util::reg_get_dword(SETTINGS_KEY, "LowBatterySound").unwrap_or(0) != 0;
         self.notify_full = batteryhub::util::reg_get_dword(SETTINGS_KEY, "NotifyFullCharge").unwrap_or(0) != 0;
@@ -11196,7 +11264,7 @@ fn menu_continuation(id: usize, devices: &[DeviceStatus]) -> MenuContinuation {
         ID_SILENT_UPDATE if silent_install() => Update,
         ID_BACKGROUND | ID_COMPACT | ID_SHOW_EMPTY | ID_LOCK_ORDER | ID_CHARGE_ANIM
         | ID_RING | ID_CONNECTION_ICONS | ID_LEVEL_COLORS | ID_GREY_CARD | ID_SHOW_BAR | ID_SHOW_PERCENT | ID_SHOW_VALUES
-        | ID_CAPTIONS | ID_TEXT_BOLD | ID_HIDE_SIGN | ID_AUTOSTART | ID_ON_CHANGE | ID_PAUSE_IN_GAMES | ID_TRY_UNKNOWN | ID_MOUSE_DPI
+        | ID_CAPTIONS | ID_TEXT_BOLD | ID_HIDE_SIGN | ID_SMALL_SIGN | ID_AUTOSTART | ID_ON_CHANGE | ID_PAUSE_IN_GAMES | ID_TRY_UNKNOWN | ID_MOUSE_DPI
         | ID_SOUND_TOGGLE | ID_NOTIFY_FULL | ID_SOUND_TEST | ID_BEDTIME | ID_BEDTIME_TEST | ID_BEDTIME_NOT_GAMES | ID_BEDTIME_NOT_VIDEOS | ID_UNLINK_ALL | ID_SOUND_RESET => Update,
         id if (ID_TEXT_SIZE_FIRST..ID_TEXT_SIZE_FIRST + TEXT_SIZES.len()).contains(&id)
             || (ID_INTERVAL_BASE..ID_INTERVAL_BASE + INTERVALS.len()).contains(&id)
@@ -11389,7 +11457,7 @@ unsafe fn show_menu_once(
             let (choice, icons_mode, hide_empty, vertical_bar, look, voice_enabled, text_size, text_bold) =
                 with_app(|a| (a.choice.clone(), a.icons_mode, a.hide_empty, a.vertical, a.look_for_bar(a.bar_of(a.menu_on)), a.voice_enabled, a.text_size, a.text_bold)).unwrap_or_default();
             let (background, compact) = (look.background, look.compact);
-            let hide_sign = with_app(|a| a.hide_sign).unwrap_or(false);
+            let (hide_sign, small_sign) = with_app(|a| (a.hide_sign, a.small_sign)).unwrap_or_default();
             // The settings of the widget the menu was opened on (its own with "Mirror other widgets" off).
             let (target, lay, mirroring, lock_order) =
                 with_app(|a| (a.menu_on, a.layout_of(a.menu_on), a.mirroring, a.lock_order)).unwrap_or_default();
@@ -11645,6 +11713,7 @@ unsafe fn show_menu_once(
                     let _ = AppendMenuW(sub, MF_STRING | check(text_bold), ID_TEXT_BOLD, &windows::core::HSTRING::from(tr("Bold percentage text")));
                     icons.set(sub, ID_TEXT_BOLD as u32, false, '\u{E8DD}');
                     let _ = AppendMenuW(sub, MF_STRING | check(hide_sign), ID_HIDE_SIGN, &windows::core::HSTRING::from(tr("Hide the % sign")));
+                    let _ = AppendMenuW(sub, MF_STRING | check(small_sign), ID_SMALL_SIGN, &windows::core::HSTRING::from(tr("Smaller, grey % sign")));
                     let n = GetMenuItemCount(Some(widget));
                     let _ = AppendMenuW(widget, MF_STRING | MF_POPUP, sub.0 as usize, &windows::core::HSTRING::from(tr("Percentage text size")));
                     icons.set(widget, n as u32, true, ui::glyph::SETTINGS);
@@ -12014,11 +12083,12 @@ unsafe fn show_menu_once(
                 ID_TEXT_BOLD => {
                     with_app(|a| a.keeping_rows(|a| a.set_text_style(a.text_size, !a.text_bold)));
                 }
-                ID_HIDE_SIGN => {
+                ID_HIDE_SIGN | ID_SMALL_SIGN => {
                     with_app(|a| {
                         a.keeping_rows(|a| {
-                            a.hide_sign = !a.hide_sign;
-                            save_dword("HideSign", a.hide_sign as u32);
+                            let (on, name) = if cmd == ID_HIDE_SIGN { (&mut a.hide_sign, "HideSign") } else { (&mut a.small_sign, "SmallSign") };
+                            *on = !*on;
+                            save_dword(name, *on as u32);
                             a.digits.clear();
                             a.last_place = Default::default();
                             a.paint();
@@ -14276,6 +14346,18 @@ extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
                 float::wake(&stale);
                 LRESULT(0)
             }
+            drawn::WM_VALUE => {
+                addon_host::VALUE_ASKED.store(false, std::sync::atomic::Ordering::Relaxed);
+                with_app(|a| {
+                    a.sync_addon_devices();
+                    if !addon_host::devices_on_their_own().is_empty() {
+                        a.paint_sensors();
+                        a.sync_ring_charge_timer();
+                    }
+                });
+                float::wake_own();
+                LRESULT(0)
+            }
             drawn::WM_CHANGED => {
                 with_app(|a| {
                     if addon_host::LAYOUTS.swap(false, std::sync::atomic::Ordering::Relaxed) {
@@ -15234,7 +15316,7 @@ mod tests {
     #[test]
     fn a_level_is_as_wide_as_its_digits() {
         let f = make_font(13, 400, "Segoe UI Variable Text", "Segoe UI", 0);
-        let wide = |t: &str| sensor_mask(mask(t, f, false), t, f, false).w;
+        let wide = |t: &str| sensor_mask(mask(t, f, false), t, f, false, false).w;
         assert_eq!(wide("11%"), wide("47%"));
         assert!(wide("0%") < wide("10%") && wide("10%") < wide("100%"));
     }
@@ -15254,6 +15336,32 @@ mod tests {
         }
     }
 
+
+    #[test]
+    fn the_percent_sign_can_be_smaller_and_fainter() {
+        let f = make_font(20, 400, "Segoe UI", "Segoe UI", 0);
+        let (plain, small, number) = (level_text("88%", f, false, false), level_text("88%", f, false, true), mask("88", f, false));
+        assert!(small.w < plain.w && small.w > number.w && small.h == number.h);
+        // The number is as it was, the sign fainter.
+        let most = |m: &Mask, from: i32| (0..m.h).flat_map(|y| (from..m.w).map(move |x| (y * m.w + x) as usize)).map(|i| m.a[i]).max().unwrap();
+        assert!(most(&small, 0) > 230 && (60..=153).contains(&most(&small, number.w)));
+        assert_eq!(level_text("41 °C", f, false, true).a, mask("41 °C", f, false).a);
+        assert!(level_text("88% 88%", f, false, true).w > 2 * small.w);
+    }
+
+    /// A volume turned quickly: the number of now, not an old one that starts to roll again and again.
+    #[test]
+    fn a_level_that_changes_quickly_is_shown_at_once() {
+        let f = make_font(20, 400, "Segoe UI", "Segoe UI", 0);
+        let mut app = App::default();
+        app.level_mask("k", "50%", 50, f, false);
+        app.digits.get_mut("k").unwrap().at = Instant::now().checked_sub(Duration::from_secs(2)).unwrap();
+        app.level_mask("k", "54%", 54, f, false);
+        assert!(app.digits["k"].going(Instant::now()));
+        for v in [58, 62] {
+            assert_eq!(app.level_mask("k", &format!("{v}%"), v, f, false).a, mask(&format!("{v}%"), f, false).a);
+        }
+    }
 
     #[test]
     fn icon_only_is_the_icon_alone_whatever_an_add_on_reads() {

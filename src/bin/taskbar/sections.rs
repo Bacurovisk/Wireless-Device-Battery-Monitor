@@ -379,7 +379,7 @@ mod tests {
 
     #[test]
     fn each_widget_belongs_to_the_add_on_that_says_it() {
-        drawn::known(vec![drawn::Widget { key: "w", id: "x", name: String::new(), draw: true, glyph: 'x', setting: None, card: None, device: None, copy: false }]);
+        drawn::known_in_tests(&["w"]);
         assert_eq!(slot_owner("w").as_deref(), Some("x"));
         assert_eq!(slot_owner("other"), None);
         assert_eq!(device_monitor("usb:1"), None);

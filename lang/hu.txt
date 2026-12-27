@@ -617,6 +617,7 @@ The report could not be saved. Please try again. = A jelentést nem sikerült me
 The report is saved as a file and its folder is open. On GitHub, check the issue, drag the file into it and press Submit. The issue is public: leave out anything private. = A jelentés fájlként elmentve, a mappája nyitva. A GitHubon ellenőrizd a hibajegyet, húzd bele a fájlt, és nyomd meg a Submit gombot. A hibajegy nyilvános: ne írj bele semmi privátot.
 The browser could not be opened. The report file is in the folder that just opened: send it from there. = A böngészőt nem sikerült megnyitni. A jelentés fájlja az imént megnyílt mappában van: onnan küldd el.
 Hide the % sign = A % jel elrejtése
+Smaller, grey % sign = Kisebb, szürke % jel
 
 # Sony ULT WEAR
 Copy Sony report = Sony-jelentés másolása

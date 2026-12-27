@@ -617,6 +617,7 @@ The report could not be saved. Please try again. = 보고서를 저장하지 못
 The report is saved as a file and its folder is open. On GitHub, check the issue, drag the file into it and press Submit. The issue is public: leave out anything private. = 보고서를 파일로 저장했고 폴더가 열렸습니다. GitHub에서 이슈를 확인하고 파일을 끌어다 놓은 뒤 Submit을 누르세요. 이슈는 공개됩니다. 개인적인 내용은 넣지 마세요.
 The browser could not be opened. The report file is in the folder that just opened: send it from there. = 브라우저를 열지 못했습니다. 보고서 파일은 방금 열린 폴더에 있습니다. 거기서 보내세요.
 Hide the % sign = % 기호 숨기기
+Smaller, grey % sign = % 기호를 작고 회색으로
 
 # Sony ULT WEAR
 Copy Sony report = Sony 보고서 복사

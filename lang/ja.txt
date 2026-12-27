@@ -617,6 +617,7 @@ The report could not be saved. Please try again. = レポートを保存でき�
 The report is saved as a file and its folder is open. On GitHub, check the issue, drag the file into it and press Submit. The issue is public: leave out anything private. = レポートをファイルとして保存し、そのフォルダーを開きました。GitHub で issue を確認し、ファイルをドラッグして Submit を押してください。issue は公開されます。個人的な内容は含めないでください。
 The browser could not be opened. The report file is in the folder that just opened: send it from there. = ブラウザーを開けませんでした。レポートのファイルは今開いたフォルダーにあります。そこから送ってください。
 Hide the % sign = % 記号を隠す
+Smaller, grey % sign = % 記号を小さく灰色にする
 
 # Sony ULT WEAR
 Copy Sony report = Sony レポートをコピー

@@ -731,6 +731,10 @@ impl App {
             for (c, pts) in &runs {
                 cv.fill_under(pts, pt, pb, *c, fill_a);
             }
+            // Not read for a while (disconnected, the PC off): dashed from the last reading to the next.
+            for (a, b) in batteryhub::history::unread(&series, from, now) {
+                cv.stroke_dashed(&[(axis.x(a.0), to_y(a.1)), (axis.x(b.0), to_y(b.1))], 1.75 * s, t.dim, 0.75, 4.0 * s, 4.0 * s);
+            }
             // The forecast: dashed, without a fill, from the current level until empty (or full).
             let level_now = (*level).clamp(0, 100) as f64;
             if let Some(e) = lane_est {
@@ -1317,7 +1321,13 @@ mod tests {
         // The ULT WEAR's noise control has read "noise cancelling".
         crate::noise::tests::confirmed(&mut a, ULT, batteryhub::drivers::sony_mdr::noise::Mode::Cancel);
         record(&mut a, "test:kb", &[(9.0, 64, false), (2.0, 22, false), (1.9, 22, true), (0.0, 48, true)]);
-        record(&mut a, "test:low", &[(12.0, 38, false), (0.0, 11, false)]);
+        // Disconnected from 7 to 4 hours ago.
+        let now = batteryhub::history::now_secs();
+        for i in (0..=42).chain(60..=84) {
+            let at = now - (84 - i) * 600;
+            let level = if i <= 42 { 65 - i as i32 / 3 } else { 35 - (i as i32 - 60) };
+            a.history.record("test:low", at, level, false, false, 3600);
+        }
         record(&mut a, "test:buds#L", &[(8.0, 100, false), (0.0, 83, false)]);
         record(&mut a, "test:buds#R", &[(8.0, 100, false), (0.0, 71, false)]);
         record(&mut a, "test:buds", &[(8.0, 100, false), (0.0, 71, false)]);

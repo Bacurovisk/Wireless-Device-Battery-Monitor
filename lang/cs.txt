@@ -617,6 +617,7 @@ The report could not be saved. Please try again. = Hlášení se nepodařilo ulo
 The report is saved as a file and its folder is open. On GitHub, check the issue, drag the file into it and press Submit. The issue is public: leave out anything private. = Hlášení je uloženo jako soubor a jeho složka je otevřená. Na GitHubu zkontrolujte hlášení, přetáhněte do něj soubor a stiskněte Submit. Hlášení je veřejné: nevkládejte nic soukromého.
 The browser could not be opened. The report file is in the folder that just opened: send it from there. = Prohlížeč se nepodařilo otevřít. Soubor hlášení je ve složce, která se právě otevřela: odešlete ho odtud.
 Hide the % sign = Skrýt znak %
+Smaller, grey % sign = Menší, šedý znak %
 
 # Sony ULT WEAR
 Copy Sony report = Kopírovat zprávu Sony

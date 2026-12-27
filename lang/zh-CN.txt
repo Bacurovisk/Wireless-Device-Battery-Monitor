@@ -617,6 +617,7 @@ The report could not be saved. Please try again. = 无法保存报告。请重�
 The report is saved as a file and its folder is open. On GitHub, check the issue, drag the file into it and press Submit. The issue is public: leave out anything private. = 报告已保存为文件,其文件夹已打开。在 GitHub 上检查问题,把文件拖进去并点击 Submit。问题是公开的:请不要写入隐私内容。
 The browser could not be opened. The report file is in the folder that just opened: send it from there. = 无法打开浏览器。报告文件在刚打开的文件夹里:请从那里发送。
 Hide the % sign = 隐藏 % 符号
+Smaller, grey % sign = 较小的灰色 % 符号
 
 # Sony ULT WEAR
 Copy Sony report = 复制 Sony 报告

@@ -469,7 +469,38 @@ fn spawn(a: &Addon) -> Result<Running, Fault> {
     Ok(Running::Process { child, job, isolated, stamp })
 }
 
+/// A `WM_VALUE` is on its way: more values until it is read need no other.
+pub(super) static VALUE_ASKED: AtomicBool = AtomicBool::new(false);
+
+/// Only what the device shows is another (its level, its words, muted): not what it is.
+fn only_its_value(was: &Said, now: &Said) -> bool {
+    now.device && *now == Said { hover: now.hover.clone(), fill: now.fill, alt: now.alt, ..was.clone() } && was.fill.is_some() == now.fill.is_some()
+}
+
+#[test]
+fn a_volume_moves_nothing_on_the_taskbar() {
+    let was = Said { id: "m".into(), device: true, fill: Some(40), hover: "40".into(), ..Default::default() };
+    assert!(only_its_value(&was, &Said { fill: Some(44), hover: "44".into(), alt: true, ..was.clone() }));
+    // Another name, or no level any more: it is laid out again.
+    assert!(!only_its_value(&was, &Said { name: "Other".into(), ..was.clone() }));
+    assert!(!only_its_value(&was, &Said { fill: None, ..was.clone() }));
+}
+
+#[test]
+fn an_icon_takes_no_room_for_the_other_one() {
+    let mic = |id: &str, alt_icon| Said { id: id.into(), device: true, icon: Some(('\u{E720}', None)), alt_icon, ..Default::default() };
+    TEXTS.lock().unwrap().extend([mic("mic-test", Some('\u{F781}')), mic("plain-test", None)]);
+    let mut app = App::default();
+    let mut width = |id: &str| {
+        let d = DeviceStatus { key: format!("{DEVICE_PREFIX}{id}"), connected: true, percent: -1, ..Default::default() };
+        let item = Item { key: d.key.clone(), dev: Some(d), vis: Some(0), f: 1.0, p: 1.0 };
+        app.pieces(&[item], 1.0, false)[0].m.w
+    };
+    assert_eq!(width("mic-test"), width("plain-test"));
+}
+
 fn said(now: Said) {
+    let mut value = false;
     let changed = {
         let mut all = TEXTS.lock().unwrap_or_else(|e| e.into_inner());
         let at = all.iter().position(|t| t.id == now.id);
@@ -480,6 +511,7 @@ fn said(now: Said) {
                 true
             }
             Some(i) if all[i] != now => {
+                value = only_its_value(&all[i], &now);
                 all[i] = now;
                 true
             }
@@ -491,7 +523,12 @@ fn said(now: Said) {
             _ => false,
         }
     };
-    if changed {
+    if value {
+        // Turned quickly it says many: the whole taskbar was laid out again for each of them.
+        if !VALUE_ASKED.swap(true, Ordering::Relaxed) {
+            drawn::post(drawn::WM_VALUE);
+        }
+    } else if changed {
         drawn::changed();
     }
 }

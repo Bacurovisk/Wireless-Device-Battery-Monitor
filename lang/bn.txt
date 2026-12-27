@@ -617,6 +617,7 @@ The report could not be saved. Please try again. = রিপোর্ট সং�
 The report is saved as a file and its folder is open. On GitHub, check the issue, drag the file into it and press Submit. The issue is public: leave out anything private. = রিপোর্ট ফাইল হিসেবে সংরক্ষিত হয়েছে এবং তার ফোল্ডার খোলা আছে। GitHub-এ ইস্যুটি দেখুন, ফাইলটি টেনে আনুন এবং Submit চাপুন। ইস্যুটি সর্বজনীন: ব্যক্তিগত কিছু লিখবেন না।
 The browser could not be opened. The report file is in the folder that just opened: send it from there. = ব্রাউজার খোলা যায়নি। রিপোর্ট ফাইল এইমাত্র খোলা ফোল্ডারে আছে: সেখান থেকে পাঠান।
 Hide the % sign = % চিহ্ন লুকান
+Smaller, grey % sign = ছোট, ধূসর % চিহ্ন
 
 # Sony ULT WEAR
 Copy Sony report = Sony রিপোর্ট কপি করুন

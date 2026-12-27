@@ -617,6 +617,7 @@ The report could not be saved. Please try again. = Не удалось сохр�
 The report is saved as a file and its folder is open. On GitHub, check the issue, drag the file into it and press Submit. The issue is public: leave out anything private. = Отчёт сохранён в файл, его папка открыта. На GitHub проверьте обращение, перетащите в него файл и нажмите Submit. Обращение публичное: не пишите ничего личного.
 The browser could not be opened. The report file is in the folder that just opened: send it from there. = Не удалось открыть браузер. Файл отчёта лежит в только что открытой папке: отправьте его оттуда.
 Hide the % sign = Скрыть знак %
+Smaller, grey % sign = Меньший серый знак %
 
 # Sony ULT WEAR
 Copy Sony report = Копировать отчёт Sony

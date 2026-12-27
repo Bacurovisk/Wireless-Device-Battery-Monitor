@@ -3228,7 +3228,7 @@ mod tests {
 
     /// Two widgets an add-on draws.
     fn drawn_ones() -> (String, String) {
-        drawn::known(["music", "lyrics"].map(|key| drawn::Widget { key, id: "x", name: String::new(), draw: true, glyph: 'x', setting: None, card: None, device: None, copy: false }).into());
+        drawn::known_in_tests(&["music", "lyrics"]);
         ("music".into(), "lyrics".into())
     }
 
@@ -3273,6 +3273,7 @@ mod tests {
 
     #[test]
     fn what_joins_the_music_and_its_lyrics_goes_under_them() {
+        drawn_ones();
         let one = |key: &str, w: i32, h: i32| (vec![0xFF00_0000u32; (w * h) as usize], w, h, vec![(key.to_owned(), RECT { left: 0, top: 0, right: w, bottom: h })]);
         let (px, w, h, parts) = piled(vec![one("music", 200, 80), one("lyrics", 300, 100), one("cpu", 101, 40)], 6, &HashMap::new(), None);
         assert_eq!((w, h, px.len()), (300, 80 + 6 + 100 + 6 + 40, 300 * 232));
@@ -3323,6 +3324,7 @@ mod tests {
 
     #[test]
     fn widgets_in_one_window_change_places() {
+        drawn_ones();
         let keys: Vec<String> = ["cpu", "mem", "music"].map(String::from).into();
         let at = |k: &str, l: i32, t: i32, r: i32| (k.to_owned(), RECT { left: l, top: t, right: r, bottom: t + 48 });
         let parts = [at("cpu", 0, 140, 60), at("mem", 60, 140, 160), at("music", 0, 0, 340)];

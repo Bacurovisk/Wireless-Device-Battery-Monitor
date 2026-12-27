@@ -618,6 +618,7 @@ The report could not be saved. Please try again. = The report could not be saved
 The report is saved as a file and its folder is open. On GitHub, check the issue, drag the file into it and press Submit. The issue is public: leave out anything private. = The report is saved as a file and its folder is open. On GitHub, check the issue, drag the file into it and press Submit. The issue is public: leave out anything private.
 The browser could not be opened. The report file is in the folder that just opened: send it from there. = The browser could not be opened. The report file is in the folder that just opened: send it from there.
 Hide the % sign = Hide the % sign
+Smaller, grey % sign = Smaller, grey % sign
 
 # Sony ULT WEAR
 Copy Sony report = Copy Sony report

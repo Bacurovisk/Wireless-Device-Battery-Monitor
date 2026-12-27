@@ -617,6 +617,7 @@ The report could not be saved. Please try again. = Laporan tidak dapat disimpan.
 The report is saved as a file and its folder is open. On GitHub, check the issue, drag the file into it and press Submit. The issue is public: leave out anything private. = Laporan disimpan sebagai berkas dan foldernya terbuka. Di GitHub, periksa issue, seret berkas ke dalamnya, lalu tekan Submit. Issue bersifat publik: jangan sertakan hal pribadi.
 The browser could not be opened. The report file is in the folder that just opened: send it from there. = Peramban tidak dapat dibuka. Berkas laporan ada di folder yang baru terbuka: kirim dari sana.
 Hide the % sign = Sembunyikan tanda %
+Smaller, grey % sign = Tanda % lebih kecil dan abu-abu
 
 # Sony ULT WEAR
 Copy Sony report = Salin laporan Sony

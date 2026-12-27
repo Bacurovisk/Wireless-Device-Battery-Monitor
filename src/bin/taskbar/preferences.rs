@@ -132,6 +132,7 @@ fn toggle(id: usize) -> bool {
             | ID_AUTO_UPDATE
             | ID_SILENT_UPDATE
             | ID_HIDE_SIGN
+            | ID_SMALL_SIGN
             | ID_TRY_UNKNOWN
             | ID_NOTIFY_FULL
             | ID_BEDTIME
@@ -344,7 +345,7 @@ pub(super) fn model(menu: HMENU, icons: &ui::MenuIcons, entries: &MenuEntries, d
     }
     widget.extend(extra);
     let vertical = with_app(|a| a.strip_vertical(entries.target)).unwrap_or(false);
-    let charge = take(&mut widget, &[ID_SHOW_PERCENT, ID_SHOW_VALUES, ID_TEXT_SIZE_FIRST, ID_TEXT_BOLD, ID_SHOW_BAR, ID_RING, ID_LEVEL_COLORS]);
+    let charge = take(&mut widget, &[ID_SHOW_PERCENT, ID_SHOW_VALUES, ID_TEXT_SIZE_FIRST, ID_TEXT_BOLD, ID_HIDE_SIGN, ID_SMALL_SIGN, ID_SHOW_BAR, ID_RING, ID_LEVEL_COLORS]);
     let icons = take(&mut widget, &[ID_CHARGE_ANIM, ID_CONNECTION_ICONS, ID_COMPACT, ID_CAPTIONS]);
     let mut position = take(&mut widget, &[ID_SIDE_RIGHT, ID_POSITION_FIRST, ID_HEIGHT_FIRST, ID_MONITOR_ALL, ID_MIRRORING, ID_LOCK_ORDER]);
     let mut loose = take(&mut widget, &[ID_FLOAT_MONITORS, ID_FLOAT_FULLSCREEN]);
@@ -426,7 +427,7 @@ mod tests {
         all.extend(
             [
                 ID_BEDTIME, ID_BEDTIME_NOT_GAMES, ID_BEDTIME_NOT_VIDEOS, ID_BEDTIME_TEST, ID_RESET_POSITIONS, ID_UNLINK_ALL, ID_SITE,
-                ID_SITE_DEVICES, ID_FLOAT_FULLSCREEN, ID_FLOAT_MONITORS, ID_FEEDBACK, ID_HIDE_SIGN, ID_REFRESH_WIDGETS, ID_RING,
+                ID_SITE_DEVICES, ID_FLOAT_FULLSCREEN, ID_FLOAT_MONITORS, ID_FEEDBACK, ID_HIDE_SIGN, ID_SMALL_SIGN, ID_REFRESH_WIDGETS, ID_RING,
                 ID_LEVEL_COLORS, ID_GREY_CARD, ID_PS_BLUETOOTH, ID_SOUND_TOGGLE, ID_CAPTIONS, ID_TEXT_BOLD, ID_PAUSE_IN_GAMES,
                 ID_TRY_UNKNOWN, ID_MOUSE_DPI, ID_HELP_GITHUB, ID_HELP_DISCORD, ID_HELP_FREE, ID_SHOW_EMPTY, ID_POSITION_MOVE,
                 ID_MIRRORING, ID_LOCK_ORDER, ID_CHARGE_ANIM, ID_CONNECTION_ICONS, ID_SIDE_ICONS, ID_SIDE_BEFORE,

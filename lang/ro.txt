@@ -621,6 +621,7 @@ The report could not be saved. Please try again. = Raportul nu a putut fi salvat
 The report is saved as a file and its folder is open. On GitHub, check the issue, drag the file into it and press Submit. The issue is public: leave out anything private. = Raportul este salvat ca fișier și folderul lui este deschis. Pe GitHub verifică tichetul, trage fișierul în el și apasă Submit. Tichetul este public: nu include nimic privat.
 The browser could not be opened. The report file is in the folder that just opened: send it from there. = Browserul nu a putut fi deschis. Fișierul raportului este în folderul care tocmai s-a deschis: trimite-l de acolo.
 Hide the % sign = Ascunde semnul %
+Smaller, grey % sign = Semn % mai mic și gri
 
 # Sony ULT WEAR
 Copy Sony report = Copiază raportul Sony

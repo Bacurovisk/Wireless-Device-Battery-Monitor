@@ -617,6 +617,7 @@ The report could not be saved. Please try again. = Не вдалося збер�
 The report is saved as a file and its folder is open. On GitHub, check the issue, drag the file into it and press Submit. The issue is public: leave out anything private. = Звіт збережено у файл, його теку відкрито. На GitHub перевірте звернення, перетягніть у нього файл і натисніть Submit. Звернення публічне: не пишіть нічого приватного.
 The browser could not be opened. The report file is in the folder that just opened: send it from there. = Не вдалося відкрити браузер. Файл звіту лежить у щойно відкритій теці: надішліть його звідти.
 Hide the % sign = Сховати знак %
+Smaller, grey % sign = Менший сірий знак %
 
 # Sony ULT WEAR
 Copy Sony report = Копіювати звіт Sony
