@@ -101,13 +101,13 @@ fn group(title: &str, children: Vec<Item>) -> Item {
     Item::new(Kind::Group, tr(title), children)
 }
 
-/// A widget is on when no taskbar has it switched off (My taskbar switches each one).
+/// The add-on's own switch for the widget; on what taskbars it is, "My taskbar" says.
 fn shown(m: &Manifest, n: usize, id: &str) -> bool {
     let w = &m.widgets[n];
     match &w.device {
         _ if w.key == addon_host::KEY => !addons::hidden(id),
         Some(device) => !settings::hidden(SETTINGS_KEY).contains(device),
-        None => w.wanted(id) && !float::off().iter().any(|e| e.split_once('@').is_some_and(|(k, _)| k == w.key)),
+        None => w.wanted(id),
     }
 }
 
@@ -318,8 +318,7 @@ pub(super) fn command(cmd: usize, others: &[(String, String)]) -> bool {
                 addons::set_option(&id, "Show", on);
                 drawn::changed();
             } else {
-                let key = w.device.as_ref().map_or_else(|| w.key.clone(), |d| format!("dev:{d}"));
-                with_app(|a| float::command(a, &format!("show|{key}|*|{}", on as u8)));
+                with_app(|a| float::switch(a, &w.key, w.device.as_deref(), on));
             }
         }
         LOCK => keep("Lock", if locked(&id) { "0" } else { "1" }),

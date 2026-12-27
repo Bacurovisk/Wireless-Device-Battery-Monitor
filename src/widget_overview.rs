@@ -37,11 +37,17 @@ struct Entry {
 
 fn entries() -> Vec<Entry> {
     let mut all = vec![Entry { key: "devices".into(), name: n_("Devices").into(), glyph: "\u{E962}".into(), section: n_("Devices").into(), device: None }];
-    for id in crate::addons::ids() {
+    let hidden = crate::settings::hidden(SETTINGS_KEY);
+    for id in crate::addons::ids().into_iter().filter(|id| crate::addons::is_on(id)) {
         let manifest = crate::addons::widget::manifest(&id);
         // A device of the add-on is one of the devices' only while the add-on has it attached to them.
         let attached = manifest.as_ref().and_then(|m| m.attach.clone()).is_none_or(|(k, d)| crate::addons::option(&id, &k, d));
         for mut w in manifest.map(|m| m.widgets).unwrap_or_default() {
+            // Its add-on has it switched off: there is nothing to place.
+            let off = if w.key == "addons" { crate::addons::hidden(&id) } else { !w.wanted(&id) || w.device.as_ref().is_some_and(|d| hidden.contains(d)) };
+            if off {
+                continue;
+            }
             if !attached {
                 w.device = None;
             }
@@ -65,20 +71,42 @@ impl Dash {
     /// What the side panel lists: the widgets, and with "each device as its own widget" every
     /// device too, under the devices, so each can be moved by itself.
     fn listed(&self) -> Vec<Entry> {
-        let (_, windows, parts) = windows_now();
+        let (bars, windows, parts) = windows_now();
         let mut all = with_parts(entries(), &parts);
         if crate::util::reg_get_dword(SETTINGS_KEY, "SplitDevices").unwrap_or(1) != 0 {
             let at = all.iter().position(|e| e.key == "devices").map_or(0, |i| i + 1);
             // Only the devices that have a widget of their own now: the one left in the devices'
             // widget moves with it. And the ones switched off, so that they can be switched on here too.
             let hidden = crate::settings::hidden(SETTINGS_KEY);
+            let off = reg_get_string(SETTINGS_KEY, OFF_VALUE).unwrap_or_default();
             let own_widget = |key: &str| windows.iter().any(|w| w.0.split(['+', '\u{1f}']).any(|k| k.strip_prefix("dev:") == Some(key)));
             let own: Vec<Entry> = self
                 .devices
                 .iter()
-                .filter(|d| (own_widget(&d.0.key) || hidden.contains(&d.0.key)) && !all.iter().any(|e| e.device.as_deref() == Some(d.0.key.as_str())))
+                .filter(|d| (own_widget(&d.0.key) || hidden.contains(&d.0.key) || off.contains(&format!("{}@", off_key(&format!("dev:{}", d.0.key))))) && !all.iter().any(|e| e.device.as_deref() == Some(d.0.key.as_str())))
                 .map(|d| Entry { key: format!("dev:{}", d.0.key), name: d.0.name.clone(), glyph: d.0.kind.glyph().to_string(), section: n_("Devices").into(), device: Some(d.0.key.clone()) })
                 .collect();
+            // The devices' widget holds a single device then: its row says which (on a vertical taskbar
+            // all of them are in it).
+            let across = bars.iter().all(|r| r.right - r.left > r.bottom - r.top);
+            if across
+                && let Some(row) = all.iter().position(|e| e.key == "devices")
+                && let Some(home) = reg_get_string(SETTINGS_KEY, "SplitHome").filter(|h| !hidden.contains(h))
+            {
+                match self.devices.iter().find(|d| d.0.key == home) {
+                    // An add-on's device has a row already.
+                    _ if all.iter().any(|e| e.device.as_ref() == Some(&home)) => {
+                        all.splice(row..=row, own);
+                        return all;
+                    }
+                    Some(d) => (all[row].name, all[row].glyph) = (d.0.name.clone(), d.0.kind.glyph().to_string()),
+                    None if !own.is_empty() => {
+                        all.splice(row..=row, own);
+                        return all;
+                    }
+                    None => {}
+                }
+            }
             all.splice(at..at, own);
         }
         all
@@ -95,6 +123,11 @@ fn with_parts(all: Vec<Entry>, parts: &[(String, String)]) -> Vec<Entry> {
             if of.is_empty() { vec![e] } else { of }
         })
         .collect()
+}
+
+/// `key` as the list of `OFF_VALUE` has it: a device's may hold the signs that part the list.
+pub fn off_key(key: &str) -> String {
+    key.replace(['@', ';'], "_")
 }
 
 /// The key a widget has among the devices, when it is one of them.
@@ -219,10 +252,7 @@ fn live(out: &Buffer, from: RECT, to: RECT, moving: bool) -> bool {
 
 /// The row on the right a widget's window belongs to.
 fn row_of(keys: &str) -> &str {
-    match keys.split('+').next().unwrap_or(keys) {
-        k if k.starts_with("dev:") => "devices",
-        k => k,
-    }
+    keys.split('+').next().unwrap_or(keys)
 }
 
 /// A widget's window: its name and where it is.
@@ -316,11 +346,10 @@ fn seen(screens: &[Screen], scope: usize) -> Seen {
 /// Whether the widget is wanted on the taskbar: its add-on's switch for it is on, and it is not
 /// switched off on the chosen monitors. Whether the add-on itself is on is another matter.
 fn is_on(key: &str, device: Option<&str>, seen: &Seen) -> bool {
-    if let Some(device) = device {
-        return !seen.hidden.contains(device);
-    }
-    let off = |at: &str| seen.off.split(';').filter_map(|e| e.split_once('@')).any(|(k, a)| (k == key || k == crate::addons::widget::base(key)) && a == at);
-    !off("*") && (seen.on.is_empty() || !seen.on.iter().all(|at| off(at))) && crate::addons::widget::wanted(key)
+    let name = device.map_or_else(|| key.to_owned(), |d| off_key(&format!("dev:{d}")));
+    let off = |at: &str| seen.off.split(';').filter_map(|e| e.split_once('@')).any(|(k, a)| (k == name || k == crate::addons::widget::base(&name)) && a == at);
+    let here = !off("*") && (seen.on.is_empty() || !seen.on.iter().all(|at| off(at)));
+    here && device.map_or_else(|| crate::addons::widget::wanted(key), |d| !seen.hidden.contains(d))
 }
 
 impl Dash {
@@ -618,7 +647,8 @@ impl Dash {
                 if n != 0 {
                     out.fill(r.left, y, r.right - r.left, 1, t.stroke);
                 }
-                if self.overview.selected.as_deref() == Some(widget.key.as_str()) {
+                let of_device = widget.device.as_ref().map(|d| format!("dev:{d}"));
+                if self.overview.selected.as_deref().is_some_and(|s| s == widget.key || of_device.as_deref() == Some(s)) {
                     out.rrect(r.left as f32 - 4.0 * s, y as f32 + 2.0 * s, (r.right - r.left) as f32 + 8.0 * s, (row - px(4.0)) as f32, 8.0 * s, t.accent, 0.16);
                 }
                 let c = if on { t.text } else { t.dim };
@@ -718,5 +748,9 @@ mod tests {
         assert!(!is_on("b", None, &seen(&["0,0", "-1080,-441"])), "off on each of them is off");
         assert!(!is_on("disks#a", None, &seen(&["0,0"])) && is_on("disks#a", None, &seen(&["-1080,-441"])) && !is_on("disks#b", None, &seen(&["-1080,-441"])));
         assert!(is_on("devices", None, &seen(&["0,0", "-1080,-441"])));
+        // A device too, whatever is in its key; and one that is hidden is off everywhere.
+        let mouse = Seen { off: "dev:a_b@0,0".into(), hidden: ["pad".to_owned()].into(), ..seen(&["0,0"]) };
+        assert!(!is_on("dev:a@b", Some("a@b"), &mouse) && !is_on("dev:pad", Some("pad"), &mouse) && is_on("dev:kb", Some("kb"), &mouse));
+        assert!(is_on("dev:a@b", Some("a@b"), &Seen { on: vec!["-1080,-441".into()], ..mouse }));
     }
 }

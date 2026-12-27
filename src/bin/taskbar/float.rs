@@ -370,8 +370,8 @@ fn emptied(a: &App, strip: HWND) -> bool {
     if a.home_leaving() {
         return false;
     }
-    let (shown, off) = (a.visible(), a.split_off());
-    !shown.is_empty() && shown.iter().all(|d| off.contains(&d.key))
+    let (shown, off, hidden) = (a.visible(), a.split_off(), hidden_on(a, a.taskbar, &a.hidden));
+    !shown.is_empty() && shown.iter().all(|d| off.contains(&d.key) || hidden.contains(&d.key))
 }
 
 /// The way out of `q` for the widget at `r`: the smallest move (right, left, down, up) that frees it.
@@ -459,8 +459,13 @@ pub(super) fn switched_off(a: &App, strip: HWND) -> bool {
         return false;
     }
     let Some(key) = name_of(a, strip) else { return false };
-    let here = monitor_of(a.bar_of(strip));
-    list.iter().filter_map(|e| e.split_once('@')).any(|(k, at)| (k == key || k == batteryhub::addons::widget::base(key)) && (at == "*" || at == here))
+    off_at(&list, key, &monitor_of(a.bar_of(strip)))
+}
+
+/// `list` has the widget `key` switched off on the monitor `here`.
+fn off_at(list: &[String], key: &str, here: &str) -> bool {
+    let key = batteryhub::dashboard::widget_overview::off_key(key);
+    list.iter().filter_map(|e| e.split_once('@')).any(|(k, at)| (k == key || k == batteryhub::addons::widget::base(&key)) && (at == "*" || at == here))
 }
 
 /// What of `keys` is switched on for the monitor that the window at `at` is mostly on.
@@ -469,10 +474,7 @@ fn on_here(a: &App, keys: &[String], at: POINT, size: (i32, i32)) -> Vec<String>
     let m = monitor_rect(POINT { x: at.x + size.0 / 2, y: at.y + size.1 / 2 });
     let here = format!("{},{}", m.left, m.top);
     let bar = std::iter::once(a.taskbar).chain(a.mirrors.iter().map(|m| m.0)).find(|&b| monitor_of(b) == here).unwrap_or(a.taskbar);
-    let shown = |key: &&String| match key.strip_prefix("dev:") {
-        Some(device) => !a.look_for_bar(bar).hidden.contains(device),
-        None => !list.iter().filter_map(|e| e.split_once('@')).any(|(k, at)| (k == *key || k == batteryhub::addons::widget::base(key)) && (at == "*" || at == here)),
-    };
+    let shown = |key: &&String| !off_at(&list, key, &here) && key.strip_prefix("dev:").is_none_or(|device| !a.look_for_bar(bar).hidden.contains(device));
     keys.iter().filter(shown).cloned().collect()
 }
 
@@ -501,6 +503,17 @@ fn switched(mut list: Vec<String>, key: &str, scope: &str, show: bool, monitors:
     list
 }
 
+/// The same for a device, `hidden` everywhere or not until now: the list, and whether it is hidden
+/// everywhere after it. Off on the last monitor is hidden, as from the device's own menu.
+fn device_switched(mut list: Vec<String>, key: &str, scope: &str, show: bool, monitors: &[String], hidden: bool) -> (Vec<String>, bool) {
+    if hidden {
+        list = switched(list, key, "*", false, monitors);
+    }
+    list = switched(list, key, scope, show, monitors);
+    let none = off_on_all(&list, key, monitors);
+    (if none { switched(list, key, "*", true, monitors) } else { list }, none)
+}
+
 /// The list where `of` is no longer switched off as a whole but each of its `parts`.
 fn spread(list: Vec<String>, of: &str, parts: &[String]) -> Vec<String> {
     list.into_iter()
@@ -511,71 +524,109 @@ fn spread(list: Vec<String>, of: &str, parts: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// The add-on's own switch for a widget (its page, "Widgets"): off, the widget is nowhere and "My
+/// taskbar" does not list it. On what taskbars it is, is said there. `device`: it is one of the devices.
+pub(super) fn switch(a: &mut App, key: &str, device: Option<&str>, on: bool) {
+    let name = device.map_or_else(|| key.to_owned(), |d| format!("dev:{d}"));
+    let in_list = batteryhub::dashboard::widget_overview::off_key(&name);
+    if on {
+        drawn::turned_on(name);
+        // Switched off on every taskbar it would come up nowhere.
+        let monitors: Vec<String> = std::iter::once(a.taskbar).chain(a.mirrors.iter().map(|m| m.0)).map(monitor_of).collect();
+        if off_on_all(&off(), &in_list, &monitors) {
+            set_off(switched(off(), &in_list, "*", true, &monitors));
+        }
+    }
+    match (device, drawn::switch_of(key)) {
+        (Some(device), _) => hide_device(a, device, "*", !on),
+        (None, Some((id, setting))) => drop(batteryhub::addons::store::set(id, &setting, if on { "1" } else { "0" })),
+        (None, None) => {}
+    }
+    drawn::look_at_switches();
+    let change = |a: &mut App| {
+        a.last_place = Default::default();
+        a.sync_sensor_strips();
+        a.paint();
+        a.place();
+        a.sync_mirrors();
+        a.place_sensors();
+    };
+    if on { change(a) } else { a.keeping_rows(change) }
+}
+
+/// Hides or shows a device in the look of the taskbars in `scope`.
+fn hide_device(a: &mut App, device: &str, scope: &str, hide: bool) {
+    let mut on = vec![a.strip];
+    if !a.mirroring {
+        on.extend(a.mirrors.iter().map(|m| m.1));
+        on.retain(|&h| scope == "*" || monitor_of(a.bar_of(h)) == scope);
+    }
+    for strip in on {
+        a.set_look(strip, Some(device), |l| {
+            if hide { Rc::make_mut(&mut l.hidden).insert(device.to_owned()) } else { Rc::make_mut(&mut l.hidden).remove(device) };
+        });
+    }
+}
+
+/// `hidden` and the devices that "My taskbar" has switched off on the taskbar `bar`.
+pub(super) fn hidden_on(a: &App, bar: HWND, hidden: &Rc<HashSet<String>>) -> Rc<HashSet<String>> {
+    let list = off();
+    if !list.iter().any(|e| e.starts_with("dev:")) {
+        return hidden.clone();
+    }
+    let here = monitor_of(bar);
+    let mut all = hidden.clone();
+    let more = a.order.iter().filter(|k| off_at(&list, &format!("dev:{k}"), &here)).cloned();
+    Rc::make_mut(&mut all).extend(more);
+    all
+}
+
 /// What the dashboard's "My taskbar" page asks for: "show|key|scope|0/1", "side|key|scope|side"
-/// or "preset|number".
+/// or "preset|number". An add-on's own switch for its widget is never touched here (`switch`).
 pub(super) fn command(a: &mut App, text: &str) {
     let parts: Vec<&str> = text.split('|').collect();
     let strips = |a: &App| -> Vec<HWND> { std::iter::once(a.strip).chain(a.mirrors.iter().map(|m| m.1)).chain(a.sensor_strips.iter().map(|m| m.1)).collect() };
     let mut sides: Vec<(HWND, u32)> = Vec::new();
     match parts.as_slice() {
-        ["show", key, scope, show] => {
+        ["show", key, scope, show] if let Some(device) = key.strip_prefix("dev:").map(str::to_owned) => {
             let show = *show == "1";
             if show {
                 drawn::turned_on((*key).to_owned());
             }
-            if let Some(device) = key.strip_prefix("dev:").map(str::to_owned).or_else(|| batteryhub::dashboard::widget_overview::device_of(key)) {
-                // A device of the devices' widget: shown or hidden like one, in the look of each taskbar.
-                let mut on = vec![a.strip];
-                if !a.mirroring {
-                    on.extend(a.mirrors.iter().map(|m| m.1));
-                    on.retain(|&h| *scope == "*" || monitor_of(a.bar_of(h)) == *scope);
-                }
-                for strip in on {
-                    a.set_look(strip, Some(&device), |l| {
-                        if show { Rc::make_mut(&mut l.hidden).remove(&device) } else { Rc::make_mut(&mut l.hidden).insert(device.clone()) };
-                    });
-                }
+            let key = batteryhub::dashboard::widget_overview::off_key(&format!("dev:{device}"));
+            let monitors: Vec<String> = std::iter::once(a.taskbar).chain(a.mirrors.iter().map(|m| m.0)).map(monitor_of).collect();
+            // While the taskbars share one look, a device is switched off on one of them like any
+            // other widget; else it is hidden, in the look of each.
+            let hidden = a.hidden.contains(&device);
+            let alone = a.mirroring && *scope != "*" && a.stands_alone(&device);
+            let (list, hide) = if alone { device_switched(off(), &key, scope, show, &monitors, hidden) } else { (switched(off(), &key, scope, true, &monitors), !show) };
+            set_off(list);
+            if !alone || hide != hidden {
+                hide_device(a, &device, scope, hide);
                 a.sync_sensor_strips();
                 return;
             }
+        }
+        ["show", key, scope, show] => {
+            let show = *show == "1";
             let monitors: Vec<String> = std::iter::once(a.taskbar).chain(a.mirrors.iter().map(|m| m.0)).map(monitor_of).collect();
-            let mut list = off();
-            match drawn::switch_of(key) {
-                // One of several in a widget of the add-on, whose switch is for all of them.
-                own if key.contains('#') => {
-                    let parts: Vec<String> = drawn::parts_of(key).into_iter().map(|p| p.0.to_owned()).collect();
-                    list = switched(spread(list, batteryhub::addons::widget::base(key), &parts), key, scope, show, &monitors);
-                    if let Some((id, setting)) = own
-                        && !parts.is_empty()
-                        && parts.iter().all(|p| off_on_all(&list, p, &monitors))
-                    {
-                        batteryhub::addons::store::set(id, &setting, "0");
-                        list = parts.iter().fold(list, |l, p| switched(l, p, "*", true, &monitors));
-                    }
-                }
-                // Everywhere: the add-on itself knows, and reads nothing for a widget nobody sees.
-                Some((id, setting)) if *scope == "*" => {
-                    batteryhub::addons::store::set(id, &setting, if show { "1" } else { "0" });
-                    list = switched(list, key, scope, true, &monitors);
-                }
-                // Here only, and it was nowhere.
-                Some((id, setting)) if show && !batteryhub::addons::store::flag(id, &setting, false) => {
-                    batteryhub::addons::store::set(id, &setting, "1");
-                    list = switched(switched(list, key, "*", false, &monitors), key, scope, true, &monitors);
-                }
-                own => {
-                    list = switched(list, key, scope, show, &monitors);
-                    // The last monitor it was on: the add-on need not read for it any more.
-                    if let Some((id, setting)) = own
-                        && off_on_all(&list, key, &monitors)
-                    {
-                        batteryhub::addons::store::set(id, &setting, "0");
-                        list = switched(list, key, "*", true, &monitors);
-                    }
-                }
+            // An add-on's device goes by its name among the devices.
+            let device = batteryhub::dashboard::widget_overview::device_of(key);
+            let key = device.as_ref().map_or_else(|| (*key).to_owned(), |d| batteryhub::dashboard::widget_overview::off_key(&format!("dev:{d}")));
+            if show {
+                drawn::turned_on(key.clone());
             }
-            set_off(list);
-            drawn::look_at_switches();
+            let mut list = off();
+            // One of several in a widget of the add-on: what was said of all of them is said of each.
+            if key.contains('#') {
+                let parts: Vec<String> = drawn::parts_of(&key).into_iter().map(|p| p.0.to_owned()).collect();
+                list = spread(list, batteryhub::addons::widget::base(&key), &parts);
+            }
+            set_off(switched(list, &key, scope, show, &monitors));
+            // A taskbar with a look of its own may have it hidden there.
+            if let Some(device) = device.filter(|_| show && !a.mirroring) {
+                hide_device(a, &device, scope, false);
+            }
         }
         ["move", key, scope, step] => {
             let Ok(step) = step.parse::<isize>() else { return };
@@ -807,34 +858,6 @@ pub(super) fn jump_out(a: &mut App, bar: HWND, strip: HWND, left: i32) -> bool {
 /// The devices that are off the taskbar on their own.
 pub(super) fn out_devices() -> Vec<String> {
     floats(|l| l.iter().flat_map(|f| f.keys.iter().filter_map(|k| k.strip_prefix("dev:").map(str::to_owned))).collect())
-}
-
-/// A widget switched off on every monitor one by one, before that counted as off: its add-on's
-/// switch goes off, so that switching it on starts it (and asks what it has to ask).
-pub(super) fn settle_off(a: &App) {
-    let mut list = off();
-    if list.is_empty() {
-        return;
-    }
-    let monitors: Vec<String> = std::iter::once(a.taskbar).chain(a.mirrors.iter().map(|m| m.0)).map(monitor_of).collect();
-    // With one monitor connected the list may speak of another that is away.
-    if monitors.len() < 2 {
-        return;
-    }
-    // One of several has no switch of its own: its add-on's is for all of them.
-    let keys: Vec<String> = list.iter().filter_map(|e| Some(e.split_once('@')?.0.to_owned())).filter(|k| !k.contains('#')).collect();
-    for key in keys {
-        if off_on_all(&list, &key, &monitors)
-            && let Some((id, setting)) = drawn::switch_of(&key)
-            && batteryhub::addons::store::set(id, &setting, "0")
-        {
-            list = switched(list, &key, "*", true, &monitors);
-        }
-    }
-    if list != off() {
-        set_off(list);
-        drawn::look_at_switches();
-    }
 }
 
 /// Opens the windows of the widgets that are off the taskbar (at start, after sign-in, split apart).
@@ -3359,6 +3382,28 @@ mod tests {
         assert_eq!(off, ["cpu@*"]);
         assert_eq!(switched(off.clone(), "cpu", "0,0", true, &monitors), ["cpu@-1080,-441"]);
         assert!(switched(off, "cpu", "*", true, &monitors).is_empty());
+    }
+
+    #[test]
+    fn my_taskbar_hides_a_device_on_its_monitor_and_leaves_the_add_ons_switch() {
+        let mut a = App::default();
+        a.order = vec!["addon:m".into(), "kb".into()];
+        let here = monitor_of(a.taskbar);
+        OFF.with(|o| *o.borrow_mut() = Some(vec![format!("dev:addon:m@{here}"), "dev:kb@9999,9999".into()]));
+        let hidden = hidden_on(&a, a.taskbar, &a.hidden);
+        assert!(hidden.contains("addon:m") && !hidden.contains("kb"));
+        assert!(a.hidden.is_empty(), "the add-on's own switch stays on");
+        OFF.with(|o| *o.borrow_mut() = None);
+    }
+
+    #[test]
+    fn a_device_is_switched_off_on_one_monitor_alone() {
+        let monitors: Vec<String> = ["0,0", "-1080,-441"].map(String::from).into();
+        let (list, hidden) = device_switched(vec![], "dev:m", "0,0", false, &monitors, false);
+        assert!(!hidden && off_at(&list, "dev:m", "0,0") && !off_at(&list, "dev:m", "-1080,-441") && !off_at(&list, "devices", "0,0"));
+        // Off on the other one too: hidden, with nothing left in the list; and back on one of them.
+        assert_eq!(device_switched(list, "dev:m", "-1080,-441", false, &monitors, false), (vec![], true));
+        assert_eq!(device_switched(vec![], "dev:m", "0,0", true, &monitors, true), (vec!["dev:m@-1080,-441".to_owned()], false));
     }
 
     #[test]

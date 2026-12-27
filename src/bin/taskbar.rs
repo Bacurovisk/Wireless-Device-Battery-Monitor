@@ -1397,20 +1397,6 @@ fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
     APP.with(|a| a.try_borrow_mut().ok().map(|mut a| f(&mut a)))
 }
 
-/// The time picked on the card's chart for a mouse at `t`: the nearest whole hour (local time)
-/// within 12 hours of now, or now itself.
-fn snap_hour(t: f64, now: u64) -> u64 {
-    let l = batteryhub::dashboard::local(now);
-    let base = now - (l.minute as u64 * 60 + l.second as u64);
-    let (lo, hi) = (now.saturating_sub(12 * 3600), now + 12 * 3600);
-    (-13i64..=13)
-        .map(|k| (base as i64 + k * 3600) as u64)
-        .filter(|h| (lo..=hi).contains(h))
-        .chain(std::iter::once(now))
-        .min_by(|a, b| (*a as f64 - t).abs().total_cmp(&(*b as f64 - t).abs()))
-        .unwrap_or(now)
-}
-
 /// The time picked on the card's chart for a mouse at `t`: the nearest whole minute within 12
 /// hours of `now`.
 fn snap_minute(t: f64, now: u64) -> u64 {
@@ -2980,9 +2966,10 @@ impl App {
         }
         self.painted_for = self.render_target();
         // What no shown widget has is left out; each widget then leaves out its own hidden ones.
-        let mut hidden = (!self.primary_hidden).then(|| self.hidden.clone());
-        for (_, strip) in self.mirrors.clone() {
+        let mut hidden = (!self.primary_hidden).then(|| float::hidden_on(self, self.taskbar, &self.hidden));
+        for (bar, strip) in self.mirrors.clone() {
             let own = if self.own_layout(strip) { self.layout_of(strip).look.hidden } else { self.hidden.clone() };
+            let own = float::hidden_on(self, bar, &own);
             hidden = Some(match hidden {
                 Some(h) => Rc::new(h.intersection(&own).cloned().collect()),
                 None => own,
@@ -3001,7 +2988,7 @@ impl App {
         let target = self.bar_target(self.taskbar);
         let mut mv = std::mem::take(&mut self.mv);
         let before = mv.size;
-        let list = self.widget_items(&items, &self.hidden);
+        let list = self.widget_items(&items, &float::hidden_on(self, self.taskbar, &self.hidden));
         self.render(&mut mv, list, target, self.strip);
         let resized = before != mv.size;
         self.mv = mv;
@@ -3028,12 +3015,12 @@ impl App {
                 target.shift_y = lay.offset_y as f32;
                 let mut order = self.order.clone();
                 settings::apply_order(&mut order, &lay.order);
-                let mut list = self.widget_items(&items, &lay.look.hidden);
+                let mut list = self.widget_items(&items, &float::hidden_on(self, bar, &lay.look.hidden));
                 list.sort_by_key(|it| order.iter().position(|k| *k == it.key).unwrap_or(usize::MAX));
                 self.with_look(&lay.look, |a| a.render(&mut v, list, target, strip));
             } else {
                 v.lay = None;
-                let list = self.widget_items(&items, &self.hidden);
+                let list = self.widget_items(&items, &float::hidden_on(self, bar, &self.hidden));
                 self.render(&mut v, list, target, strip);
             }
             let resized = before != v.size;
@@ -14417,7 +14404,6 @@ extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
             WM_TIMER => {
                 if wp.0 == TIMER_PLACE {
                     one_version::watch(hwnd);
-                    with_app(|a| float::settle_off(a));
                 }
                 with_app(|a| match wp.0 {
                     TIMER_POLL => {

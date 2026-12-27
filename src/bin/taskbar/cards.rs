@@ -357,12 +357,11 @@ impl TimeAxis {
         let f = (t.saturating_sub(self.from()) as f64 / (self.to() - self.from()) as f64).min(1.0);
         self.x0 as f32 + (self.x1 - self.x0) as f32 * f as f32
     }
-    /// The hour picked at card x `cx` (whole hours, or now).
+    /// The time picked at card x `cx`, before or after now: a whole minute, or now.
     pub fn pick(&self, cx: i32) -> u64 {
         let f = ((cx - self.x0) as f64 / (self.x1 - self.x0).max(1) as f64).clamp(0.0, 1.0);
-        // Readings are by the minute; the hours ahead of now are a forecast.
         let t = self.from() as f64 + f * 24.0 * 3600.0;
-        if t < self.now as f64 - 120.0 { snap_minute(t, self.now) } else { snap_hour(t, self.now) }
+        if (t - self.now as f64).abs() < 120.0 { self.now } else { snap_minute(t, self.now) }
     }
 }
 
@@ -772,7 +771,7 @@ impl App {
                 let m = line(l, f.card_small, light);
                 put(&mut cv, &m, x0 + px(3.0), pt as i32 + px(2.0) + m.ascent, if lane_now { t.text } else { t.dim });
             }
-            // The hour under the mouse.
+            // The time under the mouse.
             if let Some(at) = scrub {
                 let open_until = if lane_now { now } else { 0 };
                 let value_at = |at: u64| -> Option<f64> {
@@ -1146,6 +1145,8 @@ mod tests {
         let left = axis.pick(16);
         assert!(left >= now - 12 * 3600 && left < now - 11 * 3600);
         assert_eq!(axis.pick(162), now);
+        // Every pixel is a time of its own, in the forecast as in the past.
+        assert!((17..308).all(|x| axis.pick(x) > axis.pick(x - 1)), "{:?}", (150..175).map(|x| axis.pick(x)).collect::<Vec<_>>());
         let right = axis.pick(308);
         assert!(right <= now + 12 * 3600 && right > now + 11 * 3600);
         // Past the ends: the ends.
