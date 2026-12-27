@@ -613,6 +613,8 @@ reading. The widgets without one are drawn by the program, as below.
   that draws its icons draws it into the one of view 4 (asked for again when the label changes); otherwise
   BatteryHub cuts up to three letters into the corner of the icon. `fill`: how far the ring goes round. The user switches
   the values of all add-ons on and off for each style (off in rings until switched on). `hot`: in red.
+- `small_unit`: `true` for a smaller, grey unit after the number (`°C`, `°F`), as BatteryHub's own switch does
+  with `%`. Offer it as a setting of yours.
 - `ring`: what the ring shows in ring style, if not the same: `{"widget": "load", "text": "12% 55 \u00b0C", "fill": 12,
   "ring": {"fill": 55, "label": "CPU", "hot": false}}` has the load behind its icon everywhere, and the temperature as a ring.
 - In the style *Icon only* the icon stands alone, whatever the reading is; it is red when `hot`.
@@ -665,6 +667,10 @@ premultiplied), at most 1048576 pixels, and answer:
 - `areas`: where a click is for the add-on (left, top, right, bottom). Anywhere else it moves the
   widget or opens its menu.
 - `backed`: the card has a back of its own; without one it lies on BatteryHub's plate.
+
+The user can switch the temperatures and percentages of all add-ons off. What is in your picture only you
+can leave out: a program that draws is sent `values 0` (`values 1`: shown) when it starts and whenever that
+changes. For readings and for the text of a text add-on BatteryHub does it.
 
 Without `w` and `h` there is no picture. A press in one of the `areas` comes as
 

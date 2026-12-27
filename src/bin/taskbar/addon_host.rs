@@ -754,6 +754,9 @@ pub(super) fn start() {
                         // Its texts come with it; in a process of its own it is told the language.
                         batteryhub::i18n::set_language(&batteryhub::i18n::current());
                         send_to(&a.id, &format!("lang {}", batteryhub::i18n::current()));
+                        if a.draws {
+                            drawn::say_values(&a.id);
+                        }
                         drawn::changed();
                     }
                     Err(f) => {

@@ -239,7 +239,7 @@ impl Dash {
     /// The last 24 hours of one series. `name` marks one of two charts side by side.
     fn day_chart(&mut self, b: &mut Buffer, plot: RECT, which: u8, name: Option<&'static str>) {
         let to = history::now_secs();
-        let look = charts::Look { which, from: to - DAY, to, levels: which != 2, power: false, line: 2.1, fill: 0.34, ends: false, name, spotlight: None };
+        let look = charts::Look { which, from: to - DAY, to, levels: which != 2, power: true, line: 2.1, fill: 0.34, ends: false, name, spotlight: None };
         self.draw_chart(b, plot, &look);
     }
 

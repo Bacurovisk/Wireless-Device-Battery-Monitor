@@ -36,3 +36,7 @@ Load = 占用率
 Temperature = 温度
 New values every = 数值更新间隔
 Disks to show = 要显示的磁盘
+Smaller, grey °C sign = 较小的灰色 °C 符号
+Network speed in = 网络速度单位
+Bytes (MB/s) = 字节 (MB/s)
+Bits (Mb/s) = 比特 (Mb/s)

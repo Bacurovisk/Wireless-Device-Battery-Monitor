@@ -233,15 +233,14 @@ fn bounds(screens: &[Screen]) -> RECT {
 }
 
 /// What is on the screen at `from` right now, drawn at `to` of the picture. False: it cannot be had.
-fn live(out: &Buffer, from: RECT, to: RECT, moving: bool) -> bool {
-    use windows::Win32::Graphics::Gdi::{GdiFlush, GetDC, COLORONCOLOR, HALFTONE, ReleaseDC, SRCCOPY, SetBrushOrgEx, SetStretchBltMode, StretchBlt};
+fn live(out: &Buffer, from: RECT, to: RECT) -> bool {
+    use windows::Win32::Graphics::Gdi::{GdiFlush, GetDC, HALFTONE, ReleaseDC, SRCCOPY, SetBrushOrgEx, SetStretchBltMode, StretchBlt};
     unsafe {
         let screen = GetDC(None);
         if screen.is_invalid() {
             return false;
         }
-        // The smooth scaling is slow: while the picture is dragged the quick one keeps it following the mouse.
-        SetStretchBltMode(out.dc, if moving { COLORONCOLOR } else { HALFTONE });
+        SetStretchBltMode(out.dc, HALFTONE);
         let _ = SetBrushOrgEx(out.dc, 0, 0, None);
         let done = StretchBlt(out.dc, to.left, to.top, to.right - to.left, to.bottom - to.top, Some(screen), from.left, from.top, from.right - from.left, from.bottom - from.top, SRCCOPY).as_bool();
         let _ = GdiFlush();
@@ -552,7 +551,6 @@ impl Dash {
                     self.hits.add(hit, SCOPE + i as u32 + 1);
                 }
             }
-            let moving = self.overview.held.is_some_and(|h| h.2);
             let meets = |a: &RECT, b: &RECT| a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
             // What is really on a monitor: a taskbar that hid itself is past its edge.
             let on_screen = |q: &RECT| {
@@ -562,7 +560,7 @@ impl Dash {
             };
             for bar in bars.iter().filter_map(on_screen) {
                 let r = view.map(bar);
-                if !live(&out, bar, r, moving) {
+                if !live(&out, bar, r) {
                     out.fill(r.left, r.top, r.right - r.left, r.bottom - r.top, t.bg);
                 }
             }
@@ -570,7 +568,7 @@ impl Dash {
                 let Some(seen) = on_screen(at) else { continue };
                 let r = view.map(seen);
                 let loose = !bars.iter().any(|bar| meets(at, bar));
-                if loose && !live(&out, seen, r, moving) {
+                if loose && !live(&out, seen, r) {
                     out.fill(r.left, r.top, r.right - r.left, r.bottom - r.top, gui::mix(t.panel, t.accent, 0.4));
                 }
                 if self.overview.selected.as_deref() == Some(row_of(keys)) {

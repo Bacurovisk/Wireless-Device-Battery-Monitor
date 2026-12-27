@@ -36,3 +36,7 @@ Load = 使用率
 Temperature = 溫度
 New values every = 數值更新間隔
 Disks to show = 要顯示的磁碟
+Smaller, grey °C sign = 較小的灰色 °C 符號
+Network speed in = 網路速度單位
+Bytes (MB/s) = 位元組 (MB/s)
+Bits (Mb/s) = 位元 (Mb/s)

@@ -3,7 +3,7 @@ use std::ffi::c_void;
 
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, RECT, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    ANTIALIASED_QUALITY, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CLIP_DEFAULT_PRECIS, CreateBitmap, CreateCompatibleDC, CreateDIBSection, CreateFontW,
+    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, CreateBitmap, CreateCompatibleDC, CreateDIBSection, CreateFontW,
     DEFAULT_CHARSET, DIB_RGB_COLORS, DT_CENTER, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject, DrawTextW, GetTextExtentPoint32W, HDC, HFONT,
     HGDIOBJ, OUT_DEFAULT_PRECIS, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
 };
@@ -103,7 +103,7 @@ pub fn level_color(s: &DeviceStatus, light: bool, normal: COLORREF, threshold: i
 
 pub fn font(height: i32, weight: i32, face: &str) -> HFONT {
     unsafe {
-        CreateFontW(-height, 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, 0, &HSTRING::from(face))
+        CreateFontW(-height, 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, &HSTRING::from(face))
     }
 }
 
@@ -121,6 +121,24 @@ pub fn draw_text(dc: HDC, text: &str, rc: &mut RECT, flags: windows::Win32::Grap
     let mut w: Vec<u16> = text.encode_utf16().collect();
     unsafe {
         DrawTextW(dc, &mut w, rc, flags | DT_NOPREFIX);
+    }
+}
+
+/// Gives a window BatteryHub's icon in the sizes its monitor asks for: Windows would stretch the
+/// one of the window's class. Again after WM_DPICHANGED.
+pub fn window_icons(hwnd: HWND) {
+    use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
+    use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW, SM_CXICON, SM_CXSMICON, SendMessageW, WM_SETICON};
+    unsafe {
+        let hinst = windows::Win32::System::LibraryLoader::GetModuleHandleW(None).unwrap_or_default();
+        for (which, metric) in [(ICON_BIG, SM_CXICON), (ICON_SMALL, SM_CXSMICON)] {
+            let size = GetSystemMetricsForDpi(metric, GetDpiForWindow(hwnd).max(96));
+            let Ok(icon) = LoadImageW(Some(hinst.into()), windows::core::PCWSTR(std::ptr::without_provenance(1)), IMAGE_ICON, size, size, LR_DEFAULTCOLOR) else { continue };
+            let old = SendMessageW(hwnd, WM_SETICON, Some(windows::Win32::Foundation::WPARAM(which as usize)), Some(windows::Win32::Foundation::LPARAM(icon.0 as isize)));
+            if old.0 != 0 {
+                let _ = DestroyIcon(HICON(old.0 as *mut _));
+            }
+        }
     }
 }
 
@@ -172,7 +190,7 @@ pub fn number_icon(text: &str, color: COLORREF, level: i32, size: i32, light: bo
 
         let (r, g, b) = split(color);
         for p in px.iter_mut() {
-            let a = (*p & 0xFF).max((*p >> 8) & 0xFF).max((*p >> 16) & 0xFF);
+            let a = ((*p & 0xFF) + ((*p >> 8) & 0xFF) + ((*p >> 16) & 0xFF)) / 3;
             *p = premul(r, g, b, a as u8);
         }
         // Level bar: faint track plus a filled part.
@@ -759,11 +777,11 @@ impl ModernMenu {
         dropdown_width: Option<i32>,
         s: f32,
     ) -> Self {
-        use windows::Win32::Graphics::Gdi::{CLEARTYPE_QUALITY, CreateSolidBrush};
+        use windows::Win32::Graphics::Gdi::CreateSolidBrush;
         use windows::Win32::UI::WindowsAndMessaging::{MENUINFO, MIM_APPLYTOSUBMENUS, MIM_BACKGROUND, SetMenuInfo};
         let px = |v: f32| (v * s).round() as i32;
-        let face = crate::gui::text_face(false);
         let size = if dropdown_width.is_some() { 12.0 } else { 13.0 };
+        let face = if px(size) <= crate::gui::SMALL_TEXT { "Segoe UI" } else { crate::gui::text_face(false) };
         let text_font = unsafe {
             CreateFontW(-px(size), 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, &HSTRING::from(face))
         };

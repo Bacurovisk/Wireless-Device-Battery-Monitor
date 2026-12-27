@@ -72,7 +72,14 @@ unsafe fn decode_inner(path: &str, size: u32) -> Option<Sprite> {
         let dec = factory
             .CreateDecoderFromFilename(&HSTRING::from(path), None, GENERIC_READ, WICDecodeMetadataCacheOnLoad)
             .ok()?;
-        let frame = dec.GetFrame(0).ok()?;
+        // An .ico holds several sizes: the smallest that is large enough, else the largest.
+        let side = |i: u32| {
+            let (mut w, mut h) = (0u32, 0u32);
+            dec.GetFrame(i).ok()?.GetSize(&mut w, &mut h).ok()?;
+            Some(w.max(h))
+        };
+        let best = (0..dec.GetFrameCount().ok()?.min(64)).filter_map(|i| Some((side(i)?, i))).min_by_key(|&(n, i)| (n < size, n.abs_diff(size), i))?.1;
+        let frame = dec.GetFrame(best).ok()?;
         let source: IWICBitmapSource = frame.cast().ok()?;
         let (mut w, mut h) = (0u32, 0u32);
         source.GetSize(&mut w, &mut h).ok()?;

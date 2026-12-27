@@ -36,3 +36,7 @@ Load = Zatížení
 Temperature = Teplotu
 New values every = Nové hodnoty každých
 Disks to show = Zobrazené disky
+Smaller, grey °C sign = Menší, šedý znak °C
+Network speed in = Rychlost sítě v
+Bytes (MB/s) = Bajtech (MB/s)
+Bits (Mb/s) = Bitech (Mb/s)

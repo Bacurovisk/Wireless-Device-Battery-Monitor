@@ -36,3 +36,7 @@ Load = Încărcarea
 Temperature = Temperatura
 New values every = Valori noi la fiecare
 Disks to show = Discuri afișate
+Smaller, grey °C sign = Semn °C mai mic și gri
+Network speed in = Viteza rețelei în
+Bytes (MB/s) = Octeți (MB/s)
+Bits (Mb/s) = Biți (Mb/s)

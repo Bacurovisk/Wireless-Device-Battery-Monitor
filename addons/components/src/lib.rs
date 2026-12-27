@@ -148,6 +148,11 @@ fn degrees(celsius: f64) -> String {
     if shared::number("TemperatureUnit", 0) == 1 { format!("{} °F", (celsius * 9.0 / 5.0 + 32.0).round() as i64) } else { format!("{} °C", celsius.round() as i64) }
 }
 
+/// What a reading with a temperature says of its unit.
+fn unit() -> &'static str {
+    if shared::flag("SmallUnit", false) { r#","small_unit":true"# } else { "" }
+}
+
 /// From how many °C on a temperature is red; none: never.
 fn hot_from() -> Option<i32> {
     Some(shared::number("HotTemperature", HOT) as i32).filter(|&c| c > 0)
@@ -189,12 +194,12 @@ fn ring_warm() -> bool {
 fn readings(s: &Sample, joined: bool, ring_warm: bool, chosen: &str) -> String {
     let mut all = Vec::new();
     let heat = |widget: &str, label: &str, c: i32| {
-        format!(r#"{{"widget":"{widget}","text":"{}","label":"{label}","fill":{},"hot":{}}}"#, degrees(c.into()), c.clamp(0, 100), hot(c))
+        format!(r#"{{"widget":"{widget}","text":"{}","label":"{label}","fill":{},"hot":{}{}}}"#, degrees(c.into()), c.clamp(0, 100), hot(c), unit())
     };
     // A load and its temperature in one widget; the user chooses which of them the ring shows.
     let both = |p: i32, label: &str, c: i32| {
         let ring = if ring_warm { format!(r#","ring":{{"label":"{label}","fill":{},"hot":{}}}"#, c.clamp(0, 100), hot(c)) } else { String::new() };
-        format!(r#""text":"{p}% {}","fill":{p},"hot":{}{ring}"#, degrees(c.into()), hot(c))
+        format!(r#""text":"{p}% {}","fill":{p},"hot":{}{}{ring}"#, degrees(c.into()), hot(c), unit())
     };
     let mut part = |load: &str, temp: &str, label: &str, percent: Option<i32>, celsius: Option<i32>| match (percent, celsius) {
         (Some(p), Some(c)) if joined => all.push(format!(r#"{{"widget":"{load}",{}}}"#, both(p, label, c))),
@@ -217,14 +222,14 @@ fn readings(s: &Sample, joined: bool, ring_warm: bool, chosen: &str) -> String {
     }
     for (d, c) in warm.iter().filter(|w| !joined || !busy.iter().any(|b| b.0.id == w.0.id)) {
         all.push(format!(
-            r#"{{"widget":"{DISK_TEMP}","item":"{}","name":"{} ({})","text":"{}","label":"DISK{}","fill":{},"hot":{}}}"#,
-            d.id, tr("Disk temperature"), d.name, degrees((*c).into()), which(&d.id), c.clamp(&0, &100), hot(*c)
+            r#"{{"widget":"{DISK_TEMP}","item":"{}","name":"{} ({})","text":"{}","label":"DISK{}","fill":{},"hot":{}{}}}"#,
+            d.id, tr("Disk temperature"), d.name, degrees((*c).into()), which(&d.id), c.clamp(&0, &100), hot(*c), unit()
         ));
     }
     if let Some((took, (down, up))) = s.net.filter(|n| !n.0.is_zero()) {
         let speed = |bytes: u64| net::speed_text((bytes as f64 / took.as_secs_f64()).round() as u64);
         // Room for the widest speed, so the widget never moves with it.
-        all.push(format!(r#"{{"widget":"{NET}","text":"↑ {}\n↓ {}","room":["888M/s","88.8M/s","88,8M/s"]}}"#, speed(up), speed(down)));
+        all.push(format!(r#"{{"widget":"{NET}","text":"↑ {}\n↓ {}","room":["888 MB/s","88.8 MB/s","88,8 MB/s"]}}"#, speed(up), speed(down)));
     }
     format!(r#"{{"readings":[{}]}}"#, all.join(","))
 }
@@ -294,7 +299,7 @@ pub unsafe extern "C" fn bh_addon_run(folder: *const u16, len: usize, ctx: *mut 
     let (mut said, mut offered) = (String::new(), String::new());
     let (mut looked, mut listed) = (None, String::new());
     // How the readings are said, when they were said last, and whether the next one waits for nothing.
-    let look = || (shared::flag("Joined", false), shared::number("UpdateEvery", 2), shared::number("TemperatureUnit", 0), shared::number("HotTemperature", HOT), shared::setting(DISKS), ring_warm());
+    let look = || (shared::flag("Joined", false), shared::number("UpdateEvery", 2), shared::number("TemperatureUnit", 0), shared::number("HotTemperature", HOT), shared::setting(DISKS), ring_warm(), shared::flag("SmallUnit", false), net::in_bits());
     let (mut looks, mut told, mut fresh) = (look(), Instant::now(), true);
     loop {
         let now = wanted();
@@ -564,9 +569,11 @@ pub unsafe extern "C" fn bh_addon_manifest(buf: *mut u8, cap: usize) -> usize {
  "settings":[
   {"kind":"toggle","key":"CardTopApps","glyph":"E9D5","name":"Hover card shows the programs using the most","default":0},
   {"kind":"cycle","key":"TemperatureUnit","glyph":"E9CA","name":"Temperature unit","values":[0,1],"names":["°C","°F"],"default":0},
+  {"kind":"toggle","key":"SmallUnit","glyph":"E8D2","name":"Smaller, grey °C sign","default":0},
   {"kind":"cycle","key":"HotTemperature","glyph":"E7BA","name":"Turn red from","values":[0,60,65,70,75,80,85,90],"names":["Never"],"suffix":" °C","default":80},
   {"kind":"toggle","key":"Joined","glyph":"E71B","name":"Load and temperature in one widget","default":0},
   {"kind":"cycle","key":"JoinedRing","glyph":"EA3A","name":"In one widget, the ring shows","values":[0,1],"names":["Load","Temperature"],"default":0},
+  {"kind":"cycle","key":"SpeedUnit","glyph":"E968","name":"Network speed in","values":[0,1],"names":["Bytes (MB/s)","Bits (Mb/s)"],"default":0},
   {"kind":"cycle","key":"UpdateEvery","glyph":"E916","name":"New values every","values":[2,5,10,30],"suffix":" s","default":2},
   {"kind":"several","key":"Disks","glyph":"EDA2","name":"Disks to show"}],
  "note":"These widgets read the sensors of this PC: processor, graphics card, memory and network. Switch each one on here or in My taskbar.",
@@ -599,7 +606,7 @@ mod tests {
             readings(&s, false, false, ""),
             concat!(
                 r#"{"readings":[{"widget":"cpu","percent":12},{"widget":"cpu-temp","text":"85 °C","label":"CPU","fill":85,"hot":true},"#,
-                r#"{"widget":"net","text":"↑ 0B/s\n↓ 2.0K/s","room":["888M/s","88.8M/s","88,8M/s"]}]}"#
+                r#"{"widget":"net","text":"↑ 0 B/s\n↓ 2.0 KB/s","room":["888 MB/s","88.8 MB/s","88,8 MB/s"]}]}"#
             )
         );
         assert_eq!(readings(&Sample::default(), true, false, ""), r#"{"readings":[]}"#);

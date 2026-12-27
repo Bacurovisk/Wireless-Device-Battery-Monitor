@@ -36,3 +36,7 @@ Load = Terhelés
 Temperature = Hőmérséklet
 New values every = Új értékek ennyi időnként
 Disks to show = Megjelenített lemezek
+Smaller, grey °C sign = Kisebb, szürke °C jel
+Network speed in = Hálózati sebesség egysége
+Bytes (MB/s) = Bájt (MB/s)
+Bits (Mb/s) = Bit (Mb/s)

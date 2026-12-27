@@ -130,6 +130,61 @@ mod tests {
         }
     }
 
+    /// A device that goes pops out of the devices' widget as well as out of a widget of its own, in
+    /// every style; the picture is there until the last frame, however often the widgets are drawn.
+    #[test]
+    fn a_device_that_goes_is_drawn_until_it_has_popped_out() {
+        for (ring, show_bar, compact, off) in [(false, false, false, false), (true, false, false, true), (false, true, false, false), (false, false, true, false), (false, false, false, true)] {
+            let (bar, _) = bar(WINDOW_EX_STYLE(0), false);
+            unsafe {
+                let _ = ShowWindow(bar, SW_SHOWNOACTIVATE);
+            }
+            let mut a = App { loaded: true, split_devices: true, split_home: Some("home".into()), mirrors_ready: true, ring, show_bar, compact, percent_off: off, taskbar: bar, ..Default::default() };
+            a.strip = create_strip(bar).unwrap();
+            for key in ["home", "own"] {
+                let status = DeviceStatus { key: key.into(), name: key.into(), percent: 50, ..Default::default() };
+                a.devices.insert(key.into(), Tracked { status, seen: Instant::now(), reported: key.into() });
+                a.order.push(key.into());
+            }
+            a.paint();
+            a.sync_sensor_strips();
+            let own = a.sensor_strips[0].1;
+            std::thread::sleep(Duration::from_millis(500)); // both have appeared
+            a.paint();
+            for strip in [a.strip, own] {
+                unsafe {
+                    let _ = ShowWindow(strip, SW_SHOWNOACTIVATE);
+                }
+            }
+            a.mirror_in.clear();
+            let ink = |v: Option<&View>| v.map_or(0, |v| v.px.iter().map(|p| u64::from((p >> 24).saturating_sub(1))).sum::<u64>());
+            let full = ink(Some(&a.mv));
+            assert!(full > 0 && ink(a.view(own)) > 0);
+            a.devices.clear();
+            a.order.clear();
+            a.paint();
+            a.sync_sensor_strips();
+            assert!(a.leaving(own));
+            let (mut home, mut frames) = (Vec::new(), 0);
+            while a.popping(own) || !a.presence.is_empty() {
+                std::thread::sleep(Duration::from_millis(15));
+                a.paint();
+                home.push(ink(Some(&a.mv)));
+                if a.popping(own) {
+                    assert!(ink(a.view(own)) > 0, "nothing to draw of the one that pops out");
+                    frames += 1;
+                }
+                a.mirror_in_step();
+            }
+            assert!(frames > 5, "{frames}");
+            assert!(home.iter().filter(|&&i| i > 0 && i < full).count() > 5, "{full} {home:?}");
+            unsafe {
+                let _ = DestroyWindow(a.strip);
+                let _ = DestroyWindow(bar);
+            }
+        }
+    }
+
     /// The way the program goes: put there, moved with its animation, asked where it is.
     #[test]
     fn a_widget_goes_where_it_is_sent_at_either_end() {

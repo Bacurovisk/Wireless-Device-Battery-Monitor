@@ -292,6 +292,12 @@ fn exchange_feature_observed(
     (res, vec![])
 }
 
+/// Razer's mice on their own USB cable; the receiver of each has an id of its own.
+const CABLES: [u16; 32] = [
+    0x0024, 0x0044, 0x0059, 0x0070, 0x0073, 0x007A, 0x007C, 0x0080, 0x0086, 0x008F, 0x009E, 0x00A5, 0x00A7, 0x00AA, 0x00AF, 0x00B6, 0x00BE, 0x00C0, 0x00C2, 0x00C4,
+    0x00C7, 0x00CC, 0x00D0, 0x00D3, 0x00D6, 0x00DA, 0x00DE, 0x00E5, 0x00EF, 0x0046, 0x0060, 0x00B2,
+];
+
 fn clean_name(mut n: String) -> String {
     for suf in [" Dongle", " (Wired)", " (Wireless)", " Wireless Receiver", " Receiver", " HyperSpeed Dongle"] {
         if n.len() > suf.len() && n.ends_with(suf) {
@@ -1070,7 +1076,7 @@ pub fn poll(ctx: &mut PollContext) {
                 key: format!("razer:{}", hex4(pid)),
                 kind: kind(&ctx.colls, vid, pid, &name),
                 name,
-                via: "Razer receiver".into(),
+                via: if CABLES.contains(&pid) { "USB cable" } else { "Razer receiver" }.into(),
                 grace_sec: 120,
                 hw: Some((vid, pid)),
                 ..Default::default()
@@ -1118,6 +1124,9 @@ fn merge_connection(kept: &mut DeviceStatus, other: DeviceStatus) {
         }
     }
     kept.charging |= other.charging;
+    if other.via == "USB cable" {
+        kept.via = other.via;
+    }
 }
 
 #[cfg(test)]
@@ -1387,7 +1396,8 @@ mod tests {
         assert!(asleep_reading(&last, "other").is_none());
         // The cable's live reading replaces the sleeping one, whichever was listed first.
         let mut kept = asleep.clone();
-        merge_connection(&mut kept, DeviceStatus { percent: 80, ..live.clone() });
+        merge_connection(&mut kept, DeviceStatus { percent: 80, via: "USB cable".into(), ..live.clone() });
+        assert_eq!(kept.via, "USB cable");
         assert!(!kept.asleep && kept.charging && kept.percent == 80);
         merge_connection(&mut kept, asleep);
         assert!(!kept.asleep && kept.percent == 80);

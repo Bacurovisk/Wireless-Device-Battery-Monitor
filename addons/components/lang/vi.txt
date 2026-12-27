@@ -36,3 +36,7 @@ Load = Mức tải
 Temperature = Nhiệt độ
 New values every = Giá trị mới mỗi
 Disks to show = Ổ đĩa hiển thị
+Smaller, grey °C sign = Dấu °C nhỏ hơn, màu xám
+Network speed in = Tốc độ mạng tính bằng
+Bytes (MB/s) = Byte (MB/s)
+Bits (Mb/s) = Bit (Mb/s)

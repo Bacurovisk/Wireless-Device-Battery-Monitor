@@ -36,3 +36,7 @@ Load = 사용률
 Temperature = 온도
 New values every = 새 값 표시 간격
 Disks to show = 표시할 디스크
+Smaller, grey °C sign = °C 기호를 작고 회색으로
+Network speed in = 네트워크 속도 단위
+Bytes (MB/s) = 바이트 (MB/s)
+Bits (Mb/s) = 비트 (Mb/s)

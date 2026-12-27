@@ -242,7 +242,7 @@ pub fn poll(ctx: &mut PollContext) {
                 let charging = on_power || p.cable;
                 // Receiver and cable both present (charging): one entry.
                 if let Some(o) = ctx.out.iter_mut().find(|o| o.key == key) {
-                    *o = DeviceStatus { percent: level, charging, millivolts: mv, hw: o.hw, via: o.via.clone(), ..base };
+                    *o = DeviceStatus { percent: level, charging, millivolts: mv, hw: o.hw, via: if p.cable { base.via.clone() } else { o.via.clone() }, ..base };
                     o.stamp_measurement();
                     ctx.claim(vid, pid);
                 } else {

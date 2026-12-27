@@ -36,3 +36,7 @@ Load = Yük
 Temperature = Sıcaklık
 New values every = Yeni değer aralığı
 Disks to show = Gösterilecek diskler
+Smaller, grey °C sign = Daha küçük, gri °C işareti
+Network speed in = Ağ hızı birimi
+Bytes (MB/s) = Bayt (MB/s)
+Bits (Mb/s) = Bit (Mb/s)

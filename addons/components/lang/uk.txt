@@ -36,3 +36,7 @@ Load = Навантаження
 Temperature = Температуру
 New values every = Нові значення кожні
 Disks to show = Диски для показу
+Smaller, grey °C sign = Менший сірий знак °C
+Network speed in = Швидкість мережі в
+Bytes (MB/s) = Байтах (MB/s)
+Bits (Mb/s) = Бітах (Mb/s)

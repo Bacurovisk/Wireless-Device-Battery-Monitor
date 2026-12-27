@@ -232,6 +232,10 @@ impl Tween {
 
 // ---- fonts -------------------------------------------------------------------------------------
 
+/// Up to this many pixels text is set in plain Segoe UI: GDI draws the variable face of Windows 11
+/// without fitting it to the pixels, and small letters and figures run together.
+pub const SMALL_TEXT: i32 = 16;
+
 /// The body font face (Segoe UI Variable on Windows 11, else Segoe UI).
 pub fn text_face(display: bool) -> &'static str {
     static HAS_VARIABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -276,6 +280,7 @@ impl Fonts {
             return *f;
         }
         let name = match face {
+            Face::Text | Face::Display if px <= SMALL_TEXT => "Segoe UI",
             Face::Text => text_face(false),
             Face::Display => text_face(true),
             Face::Icons => crate::ui::icon_font_face(),
@@ -293,7 +298,7 @@ impl Fonts {
                 DEFAULT_CHARSET,
                 OUT_DEFAULT_PRECIS,
                 CLIP_DEFAULT_PRECIS,
-                if face == Face::Icons { ANTIALIASED_QUALITY } else { CLEARTYPE_QUALITY },
+                CLEARTYPE_QUALITY,
                 0,
                 &HSTRING::from(name),
             )
@@ -304,6 +309,8 @@ impl Fonts {
 
     /// Frees every font (after a DPI change, or on close).
     pub fn clear(&mut self) {
+        // Windows hands the handles out again.
+        let _ = GLYPHS.try_with(|g| g.borrow_mut().clear());
         for (_, f) in self.list.drain(..) {
             unsafe {
                 let _ = DeleteObject(HGDIOBJ(f.0));
@@ -318,7 +325,55 @@ impl Drop for Fonts {
     }
 }
 
+thread_local! {
+    /// Drawn icons by (font, character).
+    static GLYPHS: std::cell::RefCell<std::collections::HashMap<(isize, u16), std::rc::Rc<Glyph>>> = Default::default();
+}
+
+/// How much of each pixel an icon covers, with `GLYPH_EDGE` px around its cell.
+struct Glyph {
+    w: i32,
+    h: i32,
+    a: Vec<u8>,
+}
+
+const GLYPH_EDGE: i32 = 2;
+
+/// An icon of `font`, the three thirds of each pixel put together: that has more steps than GDI's
+/// grey smoothing, whose round shapes look jagged, and none of ClearType's colours.
+fn glyph(font: HFONT, c: u16) -> Option<std::rc::Rc<Glyph>> {
+    let key = (font.0 as isize, c);
+    if let Some(g) = GLYPHS.with(|g| g.borrow().get(&key).cloned()) {
+        return Some(g);
+    }
+    let size = Buffer::new(1, 1)?.measure(&String::from_utf16_lossy(&[c]), font);
+    let (w, h) = (size.cx + 2 * GLYPH_EDGE, size.cy + 2 * GLYPH_EDGE);
+    let mut b = Buffer::new(w, h)?;
+    unsafe {
+        let old = SelectObject(b.dc, HGDIOBJ(font.0));
+        SetTextColor(b.dc, COLORREF(0xFF_FFFF));
+        let _ = TextOutW(b.dc, GLYPH_EDGE, GLYPH_EDGE, &[c]);
+        SelectObject(b.dc, old);
+    }
+    let a = b.px().iter().map(|p| (((p & 0xFF) + (p >> 8 & 0xFF) + (p >> 16 & 0xFF)) / 3) as u8).collect();
+    let g = std::rc::Rc::new(Glyph { w, h, a });
+    GLYPHS.with(|m| m.borrow_mut().insert(key, g.clone()));
+    Some(g)
+}
+
 // ---- back buffer -------------------------------------------------------------------------------
+
+thread_local!(static STROKE: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) });
+
+/// Outlines are whole pixels, more of them at a larger scale `s`: one pixel looks broken on the
+/// round corners of a dense screen.
+pub fn set_stroke(s: f32) {
+    STROKE.set(s.round().max(1.0));
+}
+
+pub fn stroke_width() -> f32 {
+    STROKE.get()
+}
 
 /// A 32-bit bitmap selected into a memory DC: shapes are written straight into its pixels, text
 /// is drawn with GDI. Opaque (the window shows it with BitBlt).
@@ -673,11 +728,12 @@ impl Buffer {
         }
     }
 
-    /// Card: 1 px stroke and fill, like Windows 11 cards.
+    /// Card: a thin stroke (see `set_stroke`) and fill, like Windows 11 cards.
     #[allow(clippy::too_many_arguments)]
     pub fn card(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, fill: COLORREF, stroke: COLORREF) {
         self.rrect(x, y, w, h, r, stroke, 1.0);
-        self.rrect(x + 1.0, y + 1.0, w - 2.0, h - 2.0, (r - 1.0).max(0.0), fill, 1.0);
+        let e = stroke_width();
+        self.rrect(x + e, y + e, w - 2.0 * e, h - 2.0 * e, (r - e).max(0.0), fill, 1.0);
     }
 
     /// Anti-aliased ring of thickness `t` around (cx, cy): the arc runs clockwise from the top over
@@ -840,18 +896,38 @@ impl Buffer {
         }
         let mut w: Vec<u16> = text.encode_utf16().collect();
         let mut rc = rc;
+        if let [icon @ 0xE000..=0xF8FF] = w[..]
+            && let Some(g) = glyph(font, icon)
+        {
+            return self.icon(&g, c, rc, flags);
+        }
         unsafe {
             let old = SelectObject(self.dc, HGDIOBJ(font.0));
             SetTextColor(self.dc, c);
             DrawTextW(self.dc, &mut w, &mut rc, flags | DT_NOPREFIX);
-            // The thin lines of a dark icon on a light surface come out pale: they are drawn twice.
-            if let [0xE000..=0xF8FF] = w[..] {
-                let (r, g, b) = split(c);
-                if u32::from(r) + u32::from(g) + u32::from(b) < 3 * 0x80 {
-                    DrawTextW(self.dc, &mut w, &mut rc, flags | DT_NOPREFIX);
+            SelectObject(self.dc, old);
+        }
+    }
+
+    /// An icon where DrawTextW would put it.
+    fn icon(&mut self, g: &Glyph, c: COLORREF, rc: RECT, flags: DRAW_TEXT_FORMAT) {
+        let (w, h) = (g.w - 2 * GLYPH_EDGE, g.h - 2 * GLYPH_EDGE);
+        let has = |f: DRAW_TEXT_FORMAT| flags.0 & f.0 != 0;
+        let x = if has(DT_CENTER) { rc.left + (rc.right - rc.left - w) / 2 } else if has(DT_RIGHT) { rc.right - w } else { rc.left };
+        let y = if has(DT_VCENTER) { rc.top + (rc.bottom - rc.top - h) / 2 } else if has(DT_BOTTOM) { rc.bottom - h } else { rc.top };
+        let (r, gr, b) = split(c);
+        // The thin lines of a dark icon on a light surface come out pale: they are drawn stronger.
+        let dark = u32::from(r) + u32::from(gr) + u32::from(b) < 3 * 0x80;
+        let v = pixel(c);
+        let _ = self.px();
+        for yy in 0..g.h {
+            for xx in 0..g.w {
+                let cover = g.a[(yy * g.w + xx) as usize];
+                if cover > 0 {
+                    let a = cover as f32 / 255.0;
+                    self.put(x - GLYPH_EDGE + xx, y - GLYPH_EDGE + yy, v, if dark { 1.0 - (1.0 - a) * (1.0 - a) } else { a });
                 }
             }
-            SelectObject(self.dc, old);
         }
     }
 
@@ -1220,6 +1296,21 @@ mod tests {
         let px = b.px();
         let at = |x: usize| px[50 * 100 + x] & 0xFF;
         assert!(at(50) < 135 && at(25) > at(50) && at(15) > at(25) && at(5) == 255);
+    }
+
+    #[test]
+    fn icons_are_grey_smooth_and_in_the_middle() {
+        let mut fonts = Fonts::default();
+        let font = fonts.get(31, 400, Face::Icons);
+        let mut b = Buffer::new(64, 64).unwrap();
+        b.clear(rgb(0, 0, 0));
+        b.text("\u{E962}", font, rgb(255, 255, 255), rect(0, 0, 64, 64), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        let px: Vec<u32> = b.px().iter().map(|p| p & 0xFF_FFFF).collect();
+        assert!(px.iter().all(|p| p & 0xFF == p >> 8 & 0xFF && p & 0xFF == p >> 16), "coloured edges");
+        let inked: Vec<usize> = (0..px.len()).filter(|&i| px[i] > 0).collect();
+        assert!(!inked.is_empty());
+        let (left, right) = (inked.iter().map(|i| i % 64).min().unwrap(), inked.iter().map(|i| i % 64).max().unwrap());
+        assert!((left as i32 + right as i32 - 63).abs() <= 3, "{left}..{right}");
     }
 
     #[test]

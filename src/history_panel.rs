@@ -17,18 +17,25 @@ const BELOW_ROWS: f32 = 16.0;
 impl Dash {
     /// The sessions on power or on battery that reach into the chosen period, newest first.
     pub(super) fn sessions(&self, charging: bool) -> Vec<stats::Session> {
-        self.sessions_of(charging, RANGES[self.range].1)
+        self.sessions_of(charging, self.ranges()[self.range].1)
+    }
+
+    /// The periods to choose from: as far back as this device's readings are kept.
+    /// With years to choose from there is no room for the 3 days.
+    pub(super) fn ranges(&self) -> Vec<(&'static str, u64)> {
+        let years = self.keep > history::KEEP_SECS;
+        RANGES.into_iter().enumerate().filter(|(i, r)| r.1 <= self.keep && !(years && *i == 1)).map(|(_, r)| r).collect()
     }
 
     fn sessions_of(&self, charging: bool, span: u64) -> Vec<stats::Session> {
         let from = history::now_secs().saturating_sub(span);
-        let all = if charging { &self.stats.charges } else { &self.stats.discharges };
+        let all = if charging { &self.all_sessions.1 } else { &self.all_sessions.0 };
         let changed = |s: &&stats::Session| if charging { s.to > s.from || s.completed } else { s.from > s.to };
         all.iter().rev().filter(changed).filter(|s| s.end > from).copied().collect()
     }
 
     pub(super) fn choose_period(&mut self, range: usize) {
-        if range >= RANGES.len() || range == self.range {
+        if range >= self.ranges().len() || range == self.range {
             return;
         }
         self.range = range;
@@ -105,12 +112,13 @@ impl Dash {
         let s = self.s;
         let f = self.fonts.get(self.px(12.0), 600, Face::Text);
         let (edge, height) = (self.px(3.0), self.px(29.0));
-        let widths = RANGES.map(|(name, _)| b.measure(&tr(name), f).cx + self.px(24.0));
-        let total = widths.iter().sum::<i32>() + (RANGES.len() as i32 + 1) * edge;
+        let ranges = self.ranges();
+        let widths: Vec<i32> = ranges.iter().map(|(name, _)| b.measure(&tr(name), f).cx + self.px(24.0)).collect();
+        let total = widths.iter().sum::<i32>() + (ranges.len() as i32 + 1) * edge;
         let (left, top) = (w - pad - total, self.px(22.0));
         b.rrect(left as f32, top as f32, total as f32, (height + 2 * edge) as f32, 10.0 * s, t.deep, 1.0);
         let mut x = left + edge;
-        for (i, (name, _)) in RANGES.iter().enumerate() {
+        for (i, (name, _)) in ranges.iter().enumerate() {
             let r = rect(x, top + edge, widths[i], height);
             let id = ID_RANGE + i as u32;
             let (fill, c) = if i == self.range {
@@ -132,8 +140,10 @@ impl Dash {
 
     fn period_chart(&mut self, b: &mut Buffer, plot: RECT, which: u8, name: Option<&'static str>) {
         let to = history::now_secs();
-        let span = RANGES[self.range].1;
-        let look = charts::Look { which, from: to - span, to, levels: which != 2, power: true, line: 2.0, fill: 0.33, ends: true, name, spotlight: self.spotlight() };
+        let span = self.ranges()[self.range].1;
+        // A year has a hundred charges and more: drawn as thick as a week they are one block.
+        let years = span > history::KEEP_SECS;
+        let look = charts::Look { which, from: to - span, to, levels: which != 2, power: true, line: if years { 0.8 } else { 2.0 }, fill: if years { 0.0 } else { 0.33 }, ends: !years, name, spotlight: self.spotlight() };
         self.draw_chart(b, plot, &look);
     }
 
@@ -214,7 +224,7 @@ fn session_time(start: u64, end: u64, goes_on: bool, now: u64) -> (String, Strin
         format!("{:02}:{:02}", l.hour, l.minute)
     };
     let (first, last) = (local_midnight(start), local_midnight(end));
-    let day = if first == local_midnight(now) { tr("Today") } else { fmt_day(start) };
+    let day = if first == local_midnight(now) { tr("Today") } else { fmt_day(start, now) };
     if goes_on {
         return (day, format!("{} – {}", clock(start), tr("Now")), None);
     }
@@ -237,8 +247,7 @@ impl Dash {
 
     /// Sessions of this kind were measured before the chosen period.
     fn longer_shows_more(&self, charging: bool) -> bool {
-        let longest = RANGES[RANGES.len() - 1].1;
-        self.sessions_of(charging, longest).len() > self.sessions(charging).len()
+        self.sessions_of(charging, self.keep).len() > self.sessions(charging).len()
     }
 
     /// The time the chart singles out: the session whose row is pointed at.
@@ -416,20 +425,21 @@ mod tests {
     #[test]
     fn the_period_belongs_to_history_only() {
         let mut d = panel(week());
-        for (i, (_, span)) in RANGES.iter().enumerate() {
+        assert_eq!(d.ranges().len(), 4, "the longer ones only for a device whose readings are kept that long");
+        for (i, (_, span)) in d.ranges().iter().enumerate() {
             d.choose_period(i);
             paint(&mut d);
             let (_, from, to, _) = d.charts[0];
             assert_eq!(to - from, *span);
         }
-        assert_eq!(RANGES.map(|(_, span)| span / 86_400), [1, 3, 7, 30]);
+        assert_eq!(RANGES.map(|(_, span)| span / 86_400), [1, 3, 7, 30, 365, 730, 1095, 1826]);
         // Battery always shows the last 24 hours; coming back finds the period that was chosen.
         d.set_tab(BATTERY_TAB);
         paint(&mut d);
         assert_eq!(d.charts[0].2 - d.charts[0].1, 86_400);
         d.set_tab(HISTORY_TAB);
         paint(&mut d);
-        assert_eq!(d.range, RANGES.len() - 1);
+        assert_eq!(d.range, 3);
         assert_eq!(d.charts[0].2 - d.charts[0].1, 30 * 86_400);
     }
 
@@ -452,7 +462,7 @@ mod tests {
     fn the_numbers_count_the_sessions_of_the_period() {
         let mut d = panel(week());
         let mut counts = Vec::new();
-        for i in 0..RANGES.len() {
+        for i in 0..d.ranges().len() {
             d.choose_period(i);
             counts.push((d.sessions(true).len(), d.sessions(false).len()));
         }
@@ -490,7 +500,8 @@ mod tests {
             let (title, period, list) = (fonts.get(px(19.0), 600, Face::Text), fonts.get(px(12.0), 600, Face::Text), fonts.get(px(13.0), 600, Face::Text));
             for (code, source) in crate::i18n::BUILT_IN {
                 let texts = crate::i18n::parse(source).texts;
-                let periods: i32 = RANGES.iter().map(|(name, _)| b.measure(&texts[*name], period).cx + px(27.0)).sum();
+                let ranges = Dash { keep: u64::MAX, ..panel(Vec::new()) }.ranges();
+                let periods: i32 = ranges.iter().map(|(name, _)| b.measure(&texts[*name], period).cx + px(27.0)).sum();
                 assert!(b.measure(&texts["History"], title).cx + periods + px(40.0) <= px(690.0), "{code}: periods at {s}");
                 // Name, icon, number (three digits) and arrow of both lists.
                 let lists: i32 = ["Charging history", "Discharge history"].iter().map(|name| b.measure(&texts[*name], list).cx + px(110.0)).sum();
@@ -529,7 +540,7 @@ mod tests {
         // Over one midnight, and over two.
         let (evening, morning) = (day(3) + 23 * HOUR, day(2) + 2 * HOUR);
         let over = session_time(evening, morning, false, noon);
-        assert_eq!((over.0, over.2), (fmt_day(evening), Some(format!("+1 {}", tr("d")))));
+        assert_eq!((over.0, over.2), (fmt_day(evening, now), Some(format!("+1 {}", tr("d")))));
         assert_eq!(session_time(day(5) + 23 * HOUR, day(3) + HOUR, false, noon).2, Some(format!("+2 {}", tr("d"))));
         // Nothing to add to a session that has no end yet.
         assert_eq!(session_time(evening, noon, true, noon).2, None);

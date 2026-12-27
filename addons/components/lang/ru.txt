@@ -36,3 +36,7 @@ Load = Загрузку
 Temperature = Температуру
 New values every = Новые значения каждые
 Disks to show = Показываемые диски
+Smaller, grey °C sign = Меньший серый знак °C
+Network speed in = Скорость сети в
+Bytes (MB/s) = Байтах (MB/s)
+Bits (Mb/s) = Битах (Mb/s)

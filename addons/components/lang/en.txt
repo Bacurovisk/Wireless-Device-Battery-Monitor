@@ -36,3 +36,7 @@ Load = Load
 Temperature = Temperature
 New values every = New values every
 Disks to show = Disks to show
+Smaller, grey °C sign = Smaller, grey °C sign
+Network speed in = Network speed in
+Bytes (MB/s) = Bytes (MB/s)
+Bits (Mb/s) = Bits (Mb/s)

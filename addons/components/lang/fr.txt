@@ -36,3 +36,7 @@ Load = Charge
 Temperature = Température
 New values every = Nouvelles valeurs toutes les
 Disks to show = Disques à afficher
+Smaller, grey °C sign = Signe °C plus petit et gris
+Network speed in = Vitesse du réseau en
+Bytes (MB/s) = Octets (MB/s)
+Bits (Mb/s) = Bits (Mb/s)

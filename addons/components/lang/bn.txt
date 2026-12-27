@@ -36,3 +36,7 @@ Load = লোড
 Temperature = তাপমাত্রা
 New values every = নতুন মান প্রতি
 Disks to show = যে ডিস্কগুলো দেখানো হবে
+Smaller, grey °C sign = ছোট, ধূসর °C চিহ্ন
+Network speed in = নেটওয়ার্কের গতির একক
+Bytes (MB/s) = বাইট (MB/s)
+Bits (Mb/s) = বিট (Mb/s)

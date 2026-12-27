@@ -89,6 +89,25 @@ pub(super) fn text_picture(items: &[addon_host::Said], h: i32, s: f32, light: bo
     (c.px, w)
 }
 
+/// `items` as the switch for the add-ons' values has them: `hidden`, those
+/// are left out where an icon or a label is left to stand for the add-on. Other texts (a time) stay.
+pub(super) fn without_values(mut items: Vec<addon_host::Said>, hidden: bool) -> Vec<addon_host::Said> {
+    for i in items.iter_mut().filter(|i| hidden && i.text.contains(['%', '°']) && (i.icon.is_some() || !i.label.is_empty())) {
+        i.text.clear();
+    }
+    items
+}
+
+#[cfg(test)]
+#[test]
+fn the_values_of_every_text_add_on_can_be_hidden() {
+    let said = |label: &str, text: &str| addon_host::Said { label: label.into(), text: text.into(), ..Default::default() };
+    let all = vec![said("One", "61 °C"), said("Load", "7%"), said("Clock", "12:30"), said("", "61 °C")];
+    let texts = |hidden| without_values(all.clone(), hidden).into_iter().map(|i| i.text).collect::<Vec<_>>();
+    assert_eq!(texts(true), ["", "", "12:30", "61 °C"]);
+    assert_eq!(texts(false), ["61 °C", "7%", "12:30", "61 °C"]);
+}
+
 /// An add-on's icon, label and value, as far as it has them.
 type TextColumn = (Option<Mask>, Option<Mask>, Option<Mask>);
 

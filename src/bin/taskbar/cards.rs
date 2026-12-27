@@ -488,7 +488,7 @@ impl App {
         // The level, and on the right the time left (or the state) over the age of the reading.
         let series = self.history.series(&d.key);
         let read_now = d.has_live_state() && d.percent >= 0;
-        let st = batteryhub::stats::compute(&series, read_now.then_some((d.percent, d.charging)));
+        let st = batteryhub::stats::compute(batteryhub::history::recent(&series), read_now.then_some((d.percent, d.charging)));
         let est = if !read_now || d.is_full() {
             None
         } else if d.charging {
@@ -697,7 +697,7 @@ impl App {
             let lane_est = if label.is_none() {
                 est
             } else {
-                let st = batteryhub::stats::compute(&series, lane_now.then_some((*level, *on_power)));
+                let st = batteryhub::stats::compute(batteryhub::history::recent(&series), lane_now.then_some((*level, *on_power)));
                 if !lane_now || *level >= 100 {
                     None
                 } else if *on_power {

@@ -36,3 +36,7 @@ Load = Auslastung
 Temperature = Temperatur
 New values every = Neue Werte alle
 Disks to show = Angezeigte Laufwerke
+Smaller, grey °C sign = Kleineres, graues °C-Zeichen
+Network speed in = Netzwerkgeschwindigkeit in
+Bytes (MB/s) = Bytes (MB/s)
+Bits (Mb/s) = Bits (Mb/s)

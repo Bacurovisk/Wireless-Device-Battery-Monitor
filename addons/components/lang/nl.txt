@@ -36,3 +36,7 @@ Load = Belasting
 Temperature = Temperatuur
 New values every = Nieuwe waarden elke
 Disks to show = Weergegeven schijven
+Smaller, grey °C sign = Kleiner, grijs °C-teken
+Network speed in = Netwerksnelheid in
+Bytes (MB/s) = Bytes (MB/s)
+Bits (Mb/s) = Bits (Mb/s)

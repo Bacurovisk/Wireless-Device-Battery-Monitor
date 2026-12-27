@@ -384,9 +384,11 @@ fn add_or_merge(ctx: &mut PollContext, mut s: DeviceStatus, prod: &Product, vid:
             existing.measured_at = s.measured_at;
             existing.millivolts = s.millivolts;
             existing.charging = s.charging;
-            existing.via = std::mem::take(&mut s.via);
         } else {
             existing.charging |= s.charging;
+        }
+        if prod.cable {
+            existing.via = std::mem::take(&mut s.via);
         }
         ctx.claim(vid, pid);
     } else {
@@ -779,6 +781,7 @@ mod tests {
         add_or_merge(&mut ctx, wired, cable, cable.vid, cable.pid);
         assert_eq!(ctx.out.len(), 1);
         assert!(ctx.out[0].charging);
+        assert_eq!(ctx.out[0].via, "USB cable");
         assert!(ctx.is_claimed(0x373B, 0x104D) && ctx.is_claimed(0x373B, 0x103F));
     }
 

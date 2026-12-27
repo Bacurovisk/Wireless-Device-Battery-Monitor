@@ -2,7 +2,7 @@
 //! most. BatteryHub says the theme's colours and the size; the rest is drawn here.
 use crate::draw::{Mask, line_mask, make_font, mask};
 use crate::icon::{Icon, arrow, icon};
-use crate::net::{LOG_LEN, speed_text, traffic_text};
+use crate::net::{LOG_LEN, in_bits, speed_text, traffic_text};
 use crate::top;
 use crate::words::{decimal, tr, trf};
 use std::cell::RefCell;
@@ -470,12 +470,13 @@ fn temperature_range(log: &[i32]) -> (i32, i32) {
 }
 
 /// The network chart's top: a round speed (1, 2 or 5 of a unit, times ten) over the fastest one.
-fn rate_scale(peak: u64) -> u64 {
-    let peak = peak.max(1024);
-    for unit in [1u64, 1 << 10, 1 << 20, 1 << 30] {
+/// `each`: how many of the unit one byte is, 1 or 8 bits.
+fn rate_scale(peak: u64, each: u64) -> u64 {
+    let peak = peak.max(1000);
+    for unit in [1_000u64, 1_000_000, 1_000_000_000] {
         for m in [1, 2, 5, 10, 20, 50, 100, 200, 500] {
-            if m * unit >= peak {
-                return m * unit;
+            if m * unit >= peak * each {
+                return m * unit / each;
             }
         }
     }
@@ -488,7 +489,7 @@ fn alike(a: COLORREF, b: COLORREF) -> bool {
     ar.abs_diff(br) as u32 + ag.abs_diff(bg) as u32 + ab.abs_diff(bb) as u32 <= 90
 }
 
-/// A figure and its unit apart ("8,2M/s" → "8,2", "M/s").
+/// A figure and its unit apart ("8,2 MB/s" → "8,2", "MB/s").
 fn split_speed(v: &str) -> (&str, &str) {
     let i = v.find(|c: char| c.is_ascii_alphabetic()).unwrap_or(v.len());
     (v[..i].trim(), &v[i..])
@@ -731,7 +732,7 @@ pub fn network(name: &str, rates: &[(u64, u64)], total: Option<(u64, u64)>, t: &
     y += px(8.0);
 
     // Both curves on one chart with a round shared top.
-    let top_rate = rate_scale(down_s.iter().chain(&up_s).copied().max().unwrap_or(0));
+    let top_rate = rate_scale(down_s.iter().chain(&up_s).copied().max().unwrap_or(0), if in_bits() { 8 } else { 1 });
     let plot = Chart { y, labels: [speed_text(top_rate), speed_text(0)], lo: 0.0, hi: top_rate as f32, side: 0 }.frame(&mut cv, t, f);
     let curve_of = |series: &[u64]| plot.curve(series.iter().map(|&v| v as f32).collect());
     let (down_p, up_p) = (curve_of(&down_s), curve_of(&up_s));
@@ -889,7 +890,8 @@ mod tests {
         let empty = network("Network", &[], None, &t);
         assert!(empty.h < full.h);
         assert!(network("Network", &[(1000, 10)], Some((1000, 10)), &t).h > empty.h);
-        assert_eq!([0, 3 << 20, 10 << 20, (900 << 20) + 1].map(rate_scale), [1024, 5 << 20, 10 << 20, 1 << 30]);
+        assert_eq!([0, 3_000_000, 10_000_000, 900_000_001].map(|p| rate_scale(p, 1)), [1000, 5_000_000, 10_000_000, 1_000_000_000]);
+        assert_eq!(rate_scale(12_000_000, 8), 12_500_000, "100 Mb/s");
         assert!(alike(COLORREF(0xe8e8e8), COLORREF(0xe4ebe6)) && !alike(t.accent, t.blue));
         let pieces = dashes(&[(0.0, 0.0), (100.0, 0.0)], 5.0, 3.0);
         assert_eq!(pieces.len(), 13);

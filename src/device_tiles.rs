@@ -190,8 +190,9 @@ fn state_line(d: &DeviceStatus, st: Option<&Stats>) -> String {
 }
 
 /// The last 24 hours in `area`, from the lowest to the highest level measured in them. Times
-/// without readings are only joined by a faint dashed line. `s`: the scale.
-fn draw_day(b: &mut Buffer, area: RECT, points: &[Point], now: u64, s: f32, c: COLORREF, glow: f32) {
+/// without readings are only joined by a faint dashed line. `s`: the scale; `c`: the colours on
+/// battery and while charging.
+fn draw_day(b: &mut Buffer, area: RECT, points: &[Point], now: u64, s: f32, c: [COLORREF; 2], glow: f32) {
     let from = now.saturating_sub(DAY);
     let stretches = history::segments(points, from, now);
     let gaps = history::unread(points, from, now);
@@ -202,10 +203,11 @@ fn draw_day(b: &mut Buffer, area: RECT, points: &[Point], now: u64, s: f32, c: C
     let x = |t: u64| area.left as f32 + w * (t.saturating_sub(from) as f32 / DAY as f32).min(1.0);
     let y = |level: f32| top + h * 0.73 * (high - level) / (high - low).max(MIN_SPAN);
     for (a, z) in gaps.iter() {
-        charts::join(b, (x(a.0), y(a.1 as f32)), (x(z.0), y(z.1 as f32)), f32::MAX, s, c, 0.45);
+        charts::join(b, (x(a.0), y(a.1 as f32)), (x(z.0), y(z.1 as f32)), f32::MAX, s, c[0], 0.45);
     }
-    for stretch in &stretches {
-        let line = smoothed(charts::turns(stretch).iter().map(|p| (x(p.t), y(f32::from(p.level)))).collect());
+    for (charging, part) in stretches.iter().flat_map(|stretch| charts::runs(stretch)) {
+        let c = c[charging as usize];
+        let line = smoothed(charts::turns(&part).iter().map(|p| (x(p.t), y(f32::from(p.level)))).collect());
         b.area(&line, top, area.bottom as f32, c, 0.23);
         charts::signal(b, &line, 1.55 * s, c, 1.0, glow);
     }
@@ -237,7 +239,7 @@ impl Dash {
             .devices
             .iter()
             .map(|(s, _)| {
-                let mut points = h.series(&s.key);
+                let mut points = h.recent(&s.key);
                 let stats = stats::compute(&points, None);
                 // The last reading before the day is the level the day starts with.
                 points.drain(..points.partition_point(|p| p.t < from).saturating_sub(1));
@@ -588,7 +590,8 @@ impl Dash {
             b.shadow(x, y, w, h, radius, 17.0 * t.glow * scale, t.accent, 0.21);
         }
         b.rrect(x, y, w, h, radius, stroke, 1.0);
-        b.rrect_gradient(x + 1.0, y + 1.0, w - 2.0, h - 2.0, radius - 1.0, fill.0, fill.1);
+        let e = gui::stroke_width();
+        b.rrect_gradient(x + e, y + e, w - 2.0 * e, h - 2.0 * e, radius - e, fill.0, fill.1);
 
         let (pad, line) = (size(13.0, 18.0), DT_SINGLELINE | DT_VCENTER);
         let (left, right) = (r.left + pad, r.right - pad);
@@ -638,7 +641,7 @@ impl Dash {
             && area.right > area.left
             && area.bottom > area.top
         {
-            draw_day(b, area, &day.points, now, scale, if offline { t.faint } else { t.accent }, t.glow * scale);
+            draw_day(b, area, &day.points, now, scale, if offline { [t.faint; 2] } else { [t.accent, t.blue] }, t.glow * scale);
         }
         cut
     }
@@ -1079,7 +1082,7 @@ mod tests {
         let mut b = Buffer::new(w, h).unwrap();
         let back = crate::ui::rgb(0, 0, 0);
         b.clear(back);
-        draw_day(&mut b, rect(0, 0, w, h), &points, now, 1.0, crate::ui::rgb(255, 255, 255), 0.0);
+        draw_day(&mut b, rect(0, 0, w, h), &points, now, 1.0, [crate::ui::rgb(255, 255, 255); 2], 0.0);
         let px = b.px();
         let inked = |x: i32| (0..h).any(|y| px[(y * w + x) as usize] & 0xFF_FFFF != 0);
         assert!(inked(30) && inked(170));
@@ -1087,18 +1090,18 @@ mod tests {
         assert!((20..55).contains(&gap), "only dashes where nothing was measured: {gap}");
         // A few percent stay a small step instead of filling the height.
         b.clear(back);
-        draw_day(&mut b, rect(0, 0, w, h), &[p(at(0.0), 79, START), p(at(0.5), 77, 0), p(at(1.0), 77, 0)], now, 1.0, crate::ui::rgb(255, 255, 255), 0.0);
+        draw_day(&mut b, rect(0, 0, w, h), &[p(at(0.0), 79, START), p(at(0.5), 77, 0), p(at(1.0), 77, 0)], now, 1.0, [crate::ui::rgb(255, 255, 255); 2], 0.0);
         let px = b.px();
         let line_at = |x: i32| (0..h).max_by_key(|y| px[(y * w + x) as usize] & 0xFF).unwrap();
         assert!((1..=h / 4).contains(&(line_at(190) - line_at(5))), "{} {}", line_at(5), line_at(190));
         // Last read before the day: joined from the edge, inside the area.
         b.clear(back);
-        draw_day(&mut b, rect(0, 0, w, h), &[p(now - 2 * DAY, 90, START), p(at(0.6), 50, START), p(at(1.0), 48, 0)], now, 1.0, crate::ui::rgb(255, 255, 255), 0.0);
+        draw_day(&mut b, rect(0, 0, w, h), &[p(now - 2 * DAY, 90, START), p(at(0.6), 50, START), p(at(1.0), 48, 0)], now, 1.0, [crate::ui::rgb(255, 255, 255); 2], 0.0);
         let px = b.px();
         assert!((0..60).any(|x| (0..h).any(|y| px[(y * w + x) as usize] & 0xFF_FFFF != 0)), "dashes before the first reading of the day");
         // Nothing older than a day, and no panic without readings.
         b.clear(back);
-        draw_day(&mut b, rect(0, 0, w, h), &[p(now - 2 * DAY, 90, START)], now, 1.0, crate::ui::rgb(255, 255, 255), 0.0);
+        draw_day(&mut b, rect(0, 0, w, h), &[p(now - 2 * DAY, 90, START)], now, 1.0, [crate::ui::rgb(255, 255, 255); 2], 0.0);
         assert!(b.px().iter().all(|v| v & 0xFF_FFFF == 0));
     }
 

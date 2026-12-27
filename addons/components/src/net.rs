@@ -72,24 +72,30 @@ pub fn traffic_text(bytes: u64) -> String {
     format!("{} {}", decimal(value, 1), units[exponent - 1])
 }
 
-/// "0B/s", "55.0K/s", "949K/s", "1.2M/s", "112M/s", "5.0G/s": the unit alone, with "/s" after it
-/// and one decimal while the figure is below 100.
+/// The user reads speeds in bits, as Task Manager and the internet providers count them.
+pub fn in_bits() -> bool {
+    crate::shared::number("SpeedUnit", 0) == 1
+}
+
 pub fn speed_text(bytes: u64) -> String {
-    let (kb, mb, gb) = (bytes as f64 / 1024.0, bytes as f64 / (1024.0 * 1024.0), bytes as f64 / (1024.0 * 1024.0 * 1024.0));
-    let (value, unit) = if bytes < 1024 {
-        return format!("{bytes}B/s");
-    } else if kb < 999.5 {
-        (kb, "K")
-    } else if mb < 999.5 {
-        (mb, "M")
-    } else {
-        (gb, "G")
-    };
-    if value < 99.95 {
-        format!("{}{unit}/s", decimal(value, 1))
-    } else {
-        format!("{value:.0}{unit}/s")
+    speed_in(bytes, in_bits())
+}
+
+/// "0 B/s", "55.0 KB/s", "1.2 MB/s", "112 MB/s", or with `bits` "1.2 Mb/s": thousands, as network
+/// speeds are counted, and one decimal while the figure is below 100.
+fn speed_in(bytes: u64, bits: bool) -> String {
+    let (mut value, b) = if bits { (bytes as f64 * 8.0, "b") } else { (bytes as f64, "B") };
+    if value < 999.5 {
+        return format!("{value:.0} {b}/s");
     }
+    let mut unit = "";
+    for next in ["K", "M", "G"] {
+        if value < 999.5 {
+            break;
+        }
+        (value, unit) = (value / 1000.0, next);
+    }
+    if value < 99.95 { format!("{} {unit}{b}/s", decimal(value, 1)) } else { format!("{value:.0} {unit}{b}/s") }
 }
 
 #[cfg(test)]
@@ -98,11 +104,14 @@ mod tests {
 
     #[test]
     fn network_speed_is_counted_between_two_reads() {
-        assert_eq!([0, 971_776, 1_258_291, 117_440_512].map(speed_text), ["0B/s", "949K/s", "1.2M/s", "112M/s"]);
-        assert_eq!(speed_text(5_368_709_120), "5.0G/s");
+        let bytes = |v| speed_in(v, false);
+        assert_eq!([0, 949_000, 1_200_000, 112_000_000].map(bytes), ["0 B/s", "949 KB/s", "1.2 MB/s", "112 MB/s"]);
+        assert_eq!(bytes(5_000_000_000), "5.0 GB/s");
         // Below 100 the figure keeps one decimal, at or above it none.
-        assert_eq!(speed_text(56_320), "55.0K/s");
-        assert_eq!(speed_text(104_857_600), "100M/s");
+        assert_eq!([55_000, 100_000_000, 999_600].map(bytes), ["55.0 KB/s", "100 MB/s", "1.0 MB/s"]);
+        // A line of 100 megabits.
+        assert_eq!([0, 125, 12_500_000].map(|v| speed_in(v, true)), ["0 b/s", "1.0 Kb/s", "100 Mb/s"]);
+        assert_eq!(bytes(12_500_000), "12.5 MB/s");
         assert_eq!(traffic_text(3 << 20), "3.0 MiB");
     }
 

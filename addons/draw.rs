@@ -243,6 +243,8 @@ pub fn draw_mask(text: &str, font: HFONT, dark_on_light: bool, whole_line: bool)
 /// Creates a ClearType font, falling back when the preferred face is not installed (GDI would
 /// otherwise silently substitute another face).
 pub fn make_font(px: i32, weight: i32, face: &str, fallback: &str, fallback_px: i32) -> HFONT {
+    // Windows 11's variable face runs together at small sizes, and plain Segoe UI does not.
+    let face = if px <= 16 && face.starts_with("Segoe UI Variable") { "Segoe UI" } else { face };
     for (f, size) in [(face, px), (fallback, if fallback_px > 0 { fallback_px } else { px })] {
         unsafe {
             let h = CreateFontW(

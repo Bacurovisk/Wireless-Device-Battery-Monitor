@@ -1630,10 +1630,13 @@ struct Mask {
 /// Reserve the width of the digits currently displayed: the widgets beside it do not move with every
 /// other digit, only with one more or one less, and `slide_mask` eases that. The text stays against
 /// the icon.
-fn sensor_mask(m: Mask, label: &str, font: HFONT, light: bool, small: bool) -> Mask {
-    let sample: String = label.chars().map(|c| if c.is_ascii_digit() { '8' } else { c }).collect();
-    let template = level_text(&sample, font, light, small);
-    let (w, h) = (m.w.max(template.w), m.h.max(template.h));
+fn sensor_mask(m: Mask, label: &str, font: HFONT, light: bool, small: Small) -> Mask {
+    // The ink of a 4 reaches further left than that of an 8 in some faces, and an 8 is taller in others.
+    let (w, h) = ['4', '8'].into_iter().fold((m.w, m.h), |(w, h), digit| {
+        let sample: String = label.chars().map(|c| if c.is_ascii_digit() { digit } else { c }).collect();
+        let template = level_text(&sample, font, light, small);
+        (w.max(template.w), h.max(template.h))
+    });
     if (w, h) == (m.w, m.h) {
         return m;
     }
@@ -1731,41 +1734,67 @@ fn line_mask(text: &str, font: HFONT, dark_on_light: bool) -> Mask {
     cached_mask((font.0 as isize, dark_on_light, format!("\u{1}{text}")), || draw_mask(text, font, dark_on_light, true))
 }
 
-/// A level's text; `small`: its "%" at 60 % of the size, near the top of the number and fainter,
-/// whatever colour the level has.
-fn level_text(text: &str, font: HFONT, dark_on_light: bool, small: bool) -> Mask {
-    if !small || !text.contains('%') {
+/// Which signs of a level's text are smaller and grey: its "%", and its "°C" or "°F".
+type Small = (bool, bool);
+
+/// `text` cut after each sign of `small`: what stands before it, and the sign ("" after the last).
+fn signs(text: &str, small: Small) -> Vec<(String, String)> {
+    let mut out = vec![(String::new(), String::new())];
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        let last = out.len() - 1;
+        if (c == '%' && small.0) || (c == '°' && small.1) {
+            out[last].1.push(c);
+            out[last].1.extend(chars.next_if(|n| c == '°' && n.is_alphabetic()));
+            out.push(Default::default());
+        } else {
+            out[last].0.push(c);
+        }
+    }
+    out.retain(|p| !p.0.is_empty() || !p.1.is_empty());
+    out
+}
+
+/// A level's text; its `small` signs at 80 % of the size, on the line the number stands on, and
+/// fainter, whatever colour the level has.
+fn level_text(text: &str, font: HFONT, dark_on_light: bool, small: Small) -> Mask {
+    let pieces = signs(text, small);
+    if pieces.iter().all(|p| p.1.is_empty()) {
         return mask(text, font, dark_on_light);
     }
-    cached_mask((font.0 as isize, dark_on_light, format!("\u{2}{text}")), || {
+    cached_mask((font.0 as isize, dark_on_light, format!("\u{2}{}{}{text}", small.0 as u8, small.1 as u8)), || {
         let mut look = LOGFONTW::default();
         unsafe { GetObjectW(HGDIOBJ(font.0), size_of::<LOGFONTW>() as i32, Some(&mut look as *mut _ as *mut c_void)) };
-        look.lfHeight = look.lfHeight * 3 / 5;
+        look.lfHeight = look.lfHeight * 4 / 5;
         look.lfWeight = 600;
         let tiny = unsafe { CreateFontIndirectW(&look) };
-        let mut sign = draw_mask("%", tiny, dark_on_light, false);
-        let _ = unsafe { DeleteObject(HGDIOBJ(tiny.0)) };
-        sign.a.iter_mut().for_each(|a| *a = (*a as u32 * 3 / 5) as u8);
-        // (x, y, what): two buds have a "%" each.
-        let (mut parts, mut x, mut h) = (Vec::new(), 0, sign.h);
-        for piece in text.split_inclusive('%') {
-            let number = draw_mask(piece.trim_end_matches('%').trim(), font, dark_on_light, false);
-            if piece.starts_with(' ') {
-                x += number.h / 2;
+        // (x, what): two buds have a "%" each.
+        let (mut parts, mut x, mut h) = (Vec::new(), 0, 0);
+        for (number, sign) in &pieces {
+            let mut add = |m: Mask, gap: i32| {
+                h = h.max(m.h);
+                x += gap;
+                let left = x;
+                x += m.w;
+                parts.push((left, m));
+            };
+            if !number.trim().is_empty() {
+                let m = draw_mask(number.trim(), font, dark_on_light, false);
+                let gap = if number.starts_with(' ') { m.h / 2 } else { 0 };
+                add(m, gap);
             }
-            h = h.max(number.h);
-            let (w, top) = (number.w, number.h / 12);
-            parts.push((x, 0, number));
-            x += w;
-            if piece.ends_with('%') {
-                x += (sign.h / 6).max(1);
-                parts.push((x, top, sign.clone()));
-                x += sign.w;
+            if !sign.is_empty() {
+                let mut m = draw_mask(sign, tiny, dark_on_light, false);
+                m.a.iter_mut().for_each(|a| *a = (*a as u32 * 3 / 5) as u8);
+                let gap = (m.h / 6).max(1);
+                add(m, gap);
             }
         }
+        let _ = unsafe { DeleteObject(HGDIOBJ(tiny.0)) };
         let mut a = vec![0; (x * h) as usize];
-        for (left, top, m) in parts {
-            for row in 0..m.h.min(h - top) {
+        for (left, m) in parts {
+            let top = h - m.h;
+            for row in 0..m.h {
                 let to = ((top + row) * x + left) as usize;
                 a[to..to + m.w as usize].copy_from_slice(&m.a[(row * m.w) as usize..((row + 1) * m.w) as usize]);
             }
@@ -1848,6 +1877,8 @@ fn draw_mask(text: &str, font: HFONT, dark_on_light: bool, whole_line: bool) -> 
 /// Creates a ClearType font, falling back when the preferred face is not installed (GDI would
 /// otherwise silently substitute another face).
 fn make_font(px: i32, weight: i32, face: &str, fallback: &str, fallback_px: i32) -> HFONT {
+    // The variable face runs together at small sizes (see `gui::SMALL_TEXT`).
+    let face = if px <= batteryhub::gui::SMALL_TEXT && face.starts_with("Segoe UI Variable") { "Segoe UI" } else { face };
     for (f, size) in [(face, px), (fallback, if fallback_px > 0 { fallback_px } else { px })] {
         unsafe {
             let h = CreateFontW(
@@ -2085,6 +2116,31 @@ fn draw_popping(cv: &mut Canvas, m: &Mask, at: (i32, i32), c: (f32, f32), p: f32
     cv.draw(&sm, (nx - sm.w as f32 / 2.0).round() as i32, (ny - sm.h as f32 / 2.0).round() as i32, color, (alpha as f32 * fade).round() as u32);
 }
 
+/// The same for a piece that is a picture (a level bar, an icon of the user's), in its own place.
+fn popped<'a>(px: &'a [u32], m: &Mask, p: f32, s: f32) -> std::borrow::Cow<'a, [u32]> {
+    if p >= 1.0 {
+        return px.into();
+    }
+    if p <= 0.0 {
+        return vec![0; px.len()].into();
+    }
+    let back = 1.0 + 2.70158 * (p - 1.0).powi(3) + 1.70158 * (p - 1.0).powi(2);
+    let blur = ((1.0 - p) * (1.0 - p) * 4.0 * s).round() as usize;
+    pop_pixels(px, m.w as usize, m.h as usize, (0.5 + 0.5 * back).max(0.05), blur, p * p * (3.0 - 2.0 * p)).into()
+}
+
+/// `m` at `share` (0 to 1) of its size in the middle of a place as wide as that and as high as ever.
+fn grown_mask(m: &Mask, share: f32) -> Mask {
+    if share >= 1.0 {
+        return m.clone();
+    }
+    let small = scale_mask(m, share);
+    let mut out = Mask { w: small.w, h: m.h, a: vec![0; (small.w * m.h) as usize] };
+    let from = ((m.h - small.h) / 2 * small.w) as usize;
+    out.a[from..from + small.a.len()].copy_from_slice(&small.a);
+    out
+}
+
 /// Box blur (twice, close to a Gaussian) of a mask along x or y; the result is 2 * r larger on
 /// that axis.
 fn blur_mask(m: &Mask, r: i32, horizontal: bool) -> Mask {
@@ -2118,7 +2174,7 @@ fn blur_mask(m: &Mask, r: i32, horizontal: bool) -> Mask {
 /// E71E would show a magnifying glass).
 const GLYPH_WIFI: char = '\u{E701}';
 const GLYPH_BLUETOOTH: char = '\u{E702}';
-const GLYPH_USB: char = '\u{E88E}';
+const GLYPH_USB: char = '\u{ECF0}'; // a cable's plug; E88E looks like a USB stick
 const GLYPH_HID: char = '\u{E772}';
 
 /// Which single icon stands for the link. LIGHTSPEED is a Logitech transport rather than a Windows
@@ -2127,17 +2183,17 @@ const GLYPH_HID: char = '\u{E772}';
 fn connection_badge(via: &str, name: &str, vid: Option<u16>) -> Option<(char, bool)> {
     let v = via.to_ascii_lowercase();
     let n = name.to_ascii_lowercase();
-    let icon = if v.contains("bluetooth") {
+    let icon = if v.contains("cable") {
+        (GLYPH_USB, false)
+    } else if v.contains("bluetooth") && !v.contains("usb") {
         (GLYPH_BLUETOOTH, false)
     } else if v.contains("wi-fi") || v.contains("wifi") {
         (GLYPH_WIFI, false)
-    } else if v.contains("usb") {
-        (GLYPH_USB, false)
     } else if v.contains("hid") {
         (GLYPH_HID, false)
     } else if n.contains("lightspeed") || v.contains("logitech") || vid == Some(0x046D) {
         (GLYPH_WIFI, true)
-    } else if v.contains("2.4") {
+    } else if v.contains("2.4") || v.contains("base station") || v.contains("receiver") || v.contains("dongle") {
         (GLYPH_WIFI, false)
     } else {
         return None;
@@ -3000,7 +3056,8 @@ impl App {
         // Every copy on another monitor: rendered for its own taskbar.
         let copies: Vec<(HWND, HWND)> = self.mirrors.iter().chain(self.parked.iter()).copied().collect();
         let sensors = self.sensor_strips.clone();
-        self.views.retain(|k, _| copies.iter().chain(sensors.iter()).any(|c| c.1.0 as isize == *k));
+        // One popping out for good is in none of the lists any more, but still needs its picture.
+        self.views.retain(|k, _| copies.iter().chain(sensors.iter()).any(|c| c.1.0 as isize == *k) || self.mirror_in.iter().any(|m| m.0.0 as isize == *k));
         let mut grown = Vec::new();
         for (bar, strip) in copies {
             let key = strip.0 as isize;
@@ -3144,8 +3201,22 @@ impl App {
 
     /// Whether the value of `d` is left out: an add-on's by a switch of its own.
     fn value_off(&self, d: &DeviceStatus) -> bool {
-        let shown = if d.is_system() || addon_host::is_device_key(&d.key) { (self.ring_values, !self.values_off) } else { (self.ring_percent, !self.percent_off) };
-        !if self.ring { shown.0 } else { shown.1 }
+        if d.is_system() || addon_host::is_device_key(&d.key) {
+            return self.values_hidden();
+        }
+        !if self.ring { self.ring_percent } else { !self.percent_off }
+    }
+
+    /// "Show temperatures and percentages (add-ons only)" is off in the style in use.
+    fn values_hidden(&self) -> bool {
+        !if self.ring { self.ring_values } else { !self.values_off }
+    }
+
+    /// The text add-ons as their widget on `bar` shows them.
+    fn texts_on(&mut self, bar: HWND) -> Vec<addon_host::Said> {
+        let look = self.look_for_bar(bar);
+        let hidden = self.with_look(&look, |a| a.values_hidden());
+        text_row::without_values(addon_host::other_texts(), hidden)
     }
 
     /// The icon of `d` where there is no ring: with its label, or its number.
@@ -3158,6 +3229,7 @@ impl App {
 
     /// Renders the sensors' widgets, each for its own taskbar and in that taskbar's look.
     fn paint_sensors(&mut self) {
+        drawn::tell_values(!self.values_hidden());
         let mut grown = false;
         let mut popped = false;
         let mut leaving: Vec<HWND> = Vec::new();
@@ -3206,7 +3278,7 @@ impl App {
                 let look = self.look_for_bar(bar);
                 let h = target.extent.clamp((24.0 * target.s).round() as i32, (64.0 * target.s).round() as i32);
                 let drawn = match slot.filter(|_| !target.vertical) {
-                    Some(addon_host::KEY) => Some(text_row::text_picture(&addon_host::other_texts(), h, target.s, self.light)),
+                    Some(addon_host::KEY) => Some(text_row::text_picture(&self.texts_on(bar), h, target.s, self.light)),
                     Some(slot) if drawn::draws(slot) => drawn::picture(slot, row_of(h, target.s, self.light), &[]).map(|p| (p.px, p.w)),
                     _ => None,
                 };
@@ -3506,7 +3578,13 @@ impl App {
         if self.digits.get(id).is_some_and(|c| c.going(Instant::now()) && c.from.chars().count() != c.to.chars().count()) {
             return m;
         }
-        sensor_mask(m, &self.signed(text), font, light, self.small_sign)
+        sensor_mask(m, &self.signed(text), font, light, self.small_signs(id))
+    }
+
+    /// The signs of the level `id` that are smaller: "%" by BatteryHub's switch, a unit
+    /// like "°C" by what the add-on says of it.
+    fn small_signs(&self, id: &str) -> Small {
+        (self.small_sign, drawn::reading(id).is_some_and(|r| r.small_unit))
     }
 
     /// The heights of the compact style's two lines, the same for every widget, so that the levels of
@@ -3522,6 +3600,7 @@ impl App {
         let text = self.signed(text);
         let text = text.as_str();
         let now = Instant::now();
+        let small = self.small_signs(id);
         let c = self.digits.entry(id.to_string()).or_insert_with(|| Change { from: text.into(), to: text.into(), up: false, at: now });
         // The value is kept beside the text: whether it went up.
         let last = self.digit_values.insert(id.to_string(), value).unwrap_or(value);
@@ -3536,7 +3615,6 @@ impl App {
             }
             c.at = now;
         }
-        let small = self.small_sign;
         let new = level_text(text, font, light, small);
         if !c.going(now) {
             return new;
@@ -3749,7 +3827,9 @@ impl App {
             let kept = self.dev_look(&d.key);
             let lowest = lowest_bud(d).filter(|_| kept.buds == settings::BudsStyle::Lowest);
             let d = lowest.as_ref().unwrap_or(d);
-            let alpha = if d.asleep || d.awaiting_report { 120 } else { 255 };
+            // Fades when it goes to sleep and back when it wakes.
+            let awake = !(d.asleep || d.awaiting_report);
+            let alpha = 120 + (135.0 * ring_step(&mut self.rings, &format!("{}/awake", d.key), awake as u8 as f32, Instant::now())).round() as u32;
             // Red at or below this device's own warning level (right-click menu, default 15%);
             // earbuds by each bud's own level. The icon too when the device's menu asks for it.
             // An add-on's reading is no battery: its percent is a load, never "low".
@@ -3769,7 +3849,13 @@ impl App {
             let icon_tint = |on: bool| if red_icon && on { red } else { own };
             // Lightning bolt on power: green while charging, blue once it reached 100%.
             let bolt_color = ui::bolt_color(d, light);
-            let mark = bolt_color.is_some();
+            // Beside the level the bolt grows in as the charger is plugged in, and shrinks away.
+            let bolt_in = if self.ring { 0.0 } else { ring_step(&mut self.rings, &format!("{}/bolt", d.key), bolt_color.is_some() as u8 as f32, Instant::now()) };
+            let trailing_bolt = (bolt_in > 0.05).then(|| {
+                let gone = if d.percent >= 100 { ui::full_color(light) } else { ui::charging_color(light) };
+                Piece::new(Some(i), grown_mask(&mask("\u{E945}", bolt, light), bolt_in), bolt_color.unwrap_or(gone), alpha, 0)
+            });
+            let mark = bolt_color.is_some() || trailing_bolt.is_some();
             let glow = kept.glow;
             // On a corner of the ring, with no room of its own; beside the level in the other styles,
             // where its room goes at once, so that what stands beside the widget closes up with it.
@@ -3794,9 +3880,7 @@ impl App {
                     pieces.push(Piece::new(Some(i), b, fg, beside, px(2.0)));
                 }
                 // In ring style a charging bud's ring is already green.
-                if let Some(c) = bolt_color.filter(|_| !self.ring) {
-                    pieces.push(Piece::new(Some(i), mask("\u{E945}", bolt, light), c, alpha, 0));
-                }
+                pieces.extend(trailing_bolt);
                 continue;
             }
             if let Some(r) = drawn::reading(&d.key).filter(|r| r.percent.is_none()) {
@@ -3986,7 +4070,6 @@ impl App {
                 icon_piece.glow = glow;
                 pieces.push(icon_piece);
             }
-            let trailing_bolt = bolt_color.filter(|_| !self.ring);
             if self.ring
                 && let Some(b) = badge.take()
                 && let Some(ring) = pieces.pop()
@@ -4056,9 +4139,7 @@ impl App {
             if let Some(b) = badge {
                 pieces.push(Piece::new(Some(i), b, fg, beside, if trailing_bolt.is_some() { px(2.0) } else { 0 }));
             }
-            if let Some(c) = trailing_bolt {
-                pieces.push(Piece::new(Some(i), mask("\u{E945}", bolt, light), c, alpha, 0));
-            }
+            pieces.extend(trailing_bolt);
         }
         pieces
     }
@@ -4304,7 +4385,8 @@ impl App {
                     cv.draw(&glow_mask(&p.m, r), x + off - r, y0 - r, p.color, p.alpha * alpha / 255);
                 }
                 if let Some(rgba) = &p.rgba {
-                    cv.draw_rgba(rgba, p.m.w, x + off, y0, p.alpha * alpha / 255);
+                    let there = p.dev.map_or(1.0, |i| items[i].p);
+                    cv.draw_rgba(&popped(rgba, &p.m, there, s), p.m.w, x + off, y0, p.alpha * alpha / 255);
                     continue;
                 }
                 for (m, color) in p.layers() {
@@ -4533,7 +4615,8 @@ impl App {
                     cv.draw(&glow_mask(&p.m, r), x - r, y + off - r, p.color, p.alpha * alpha / 255);
                 }
                 if let Some(rgba) = &p.rgba {
-                    cv.draw_rgba(rgba, p.m.w, x, y + off, p.alpha * alpha / 255);
+                    let there = p.dev.map_or(1.0, |i| items[i].p);
+                    cv.draw_rgba(&popped(rgba, &p.m, there, s), p.m.w, x, y + off, p.alpha * alpha / 255);
                     continue;
                 }
                 for (m, color) in p.layers() {
@@ -5451,6 +5534,7 @@ impl App {
             held_x(lay.free_x, lay.dock, width_there(h), (&walls, end), s)
         };
         let mut free: Vec<(HWND, i32, i32)> = Vec::new();
+        let mut lefts = 0;
         let mut blocks: Vec<(i32, i32)> = Vec::new();
         let mut dragged: Vec<(HWND, Option<i32>, i32)> = Vec::new();
         for h in devices.into_iter().chain(strips) {
@@ -5462,6 +5546,8 @@ impl App {
             if lay.side != SIDE_FREE {
                 if Some(h) == devices {
                     blocks.extend(self.device_widget_on(bar).map(|(from, _, to, _)| (from, to)));
+                } else if matches!(lay.side, SIDE_LEFT | SIDE_BEFORE) {
+                    lefts += w;
                 }
                 continue;
             }
@@ -5477,6 +5563,15 @@ impl App {
             } else {
                 free.push((h, beside.unwrap_or_else(|| px(h, &lay)), w));
             }
+        }
+        // With the icons at the left end, "Left" is right after them, where those put by hand that
+        // the icons pushed off their place stand too: these make room, or the one moved to the left
+        // came after all of them, in the middle of the taskbar.
+        if lefts > 0
+            && !taskbar_centred()
+            && let Some(x) = batteryhub::tray_probe::left_content_end(bar, br, self.main, WM_TRAY_PROBED)
+        {
+            blocks.push(left_row(to_client(x) + (6.0 * bar_scale(bar)) as i32, lefts, &blocks, (4.0 * bar_scale(bar)) as i32));
         }
         blocks.extend(self.icon_spans(bar, br));
         // The small gap at both ends, the same as while moving: not against the edge once let go.
@@ -6667,7 +6762,7 @@ impl App {
     fn sync_tray(&mut self) {
         let light = self.light;
         let normal = if light { rgb(20, 20, 20) } else { rgb(255, 255, 255) };
-        let size = unsafe { windows::Win32::UI::HiDpi::GetSystemMetricsForDpi(SM_CXSMICON, windows::Win32::UI::HiDpi::GetDpiForSystem()) };
+        let size = tray_icon_size(self.taskbar);
         let devices = self.visible();
         let mut wanted: Vec<TrayIcon> = devices
             .iter()
@@ -6736,7 +6831,7 @@ impl App {
         }
         let light = self.light;
         let normal = if light { rgb(20, 20, 20) } else { rgb(255, 255, 255) };
-        let size = unsafe { windows::Win32::UI::HiDpi::GetSystemMetricsForDpi(SM_CXSMICON, windows::Win32::UI::HiDpi::GetDpiForSystem()) };
+        let size = tray_icon_size(self.taskbar);
         let readings = drawn::readings();
         let mut wanted: Vec<TrayIcon> = Vec::new();
         for slot in self.roomless(&self.sensor_kinds) {
@@ -6797,7 +6892,7 @@ impl App {
         unsafe {
             match (want, self.app_icon) {
                 (true, None) => {
-                    let size = windows::Win32::UI::HiDpi::GetSystemMetricsForDpi(SM_CXSMICON, windows::Win32::UI::HiDpi::GetDpiForSystem());
+                    let size = tray_icon_size(self.taskbar);
                     let hinst = GetModuleHandleW(None).unwrap_or_default();
                     let Ok(h) = LoadImageW(Some(hinst.into()), windows::core::PCWSTR(1 as _), IMAGE_ICON, size, size, LR_DEFAULTCOLOR) else { return };
                     let icon = HICON(h.0);
@@ -7147,8 +7242,8 @@ impl App {
 
     // ---- hover card ----------------------------------------------------------------------------
 
-    /// Records the levels of this read in the 7-day history (one point per change of level or
-    /// charging state, or every 10 minutes), drops what is older than 7 days, and saves it on a
+    /// Records the levels of this read in the history (one point per change of level or
+    /// charging state, or every 10 minutes), drops what is older than it is kept, and saves it on a
     /// worker thread at most every 10 minutes (right away while a dashboard shows it).
     fn record_history(&mut self, fresh: &[DeviceStatus]) {
         let now = batteryhub::history::now_secs();
@@ -7166,7 +7261,9 @@ impl App {
             }
         }
         if self.history_pruned.is_none_or(|last| last.elapsed().as_secs() >= 60) {
-            self.history.prune(now);
+            if let Some(keep) = settings::history_keep(SETTINGS_KEY) {
+                self.history.prune(now, keep);
+            }
             self.history_pruned = Some(Instant::now());
         }
         self.finish_history_save();
@@ -8271,7 +8368,8 @@ impl App {
         };
         let slot = self.sensor_kinds.get(&(strip.0 as isize)).copied();
         if slot == Some(addon_host::KEY) {
-            if let Some(id) = self.view(strip).and_then(|v| text_row::text_at(&addon_host::other_texts(), x, v.scale)) && !addon_host::too_soon(&id) {
+            let texts = self.texts_on(self.bar_of(strip));
+            if let Some(id) = self.view(strip).and_then(|v| text_row::text_at(&texts, x, v.scale)) && !addon_host::too_soon(&id) {
                 addon_host::send_to(&id, "click");
             }
             return;
@@ -8424,7 +8522,8 @@ impl App {
         if self.polling {
             // A read (full or quick) is running: if this one is for a device change, do it right
             // after, instead of losing it.
-            if self.devchange || self.forget {
+            // A refresh the user asked for too: a quick read asks only some of the devices.
+            if self.devchange || self.forget || self.manual {
                 self.pending_change = true;
             }
             return;
@@ -8440,6 +8539,9 @@ impl App {
             self.quiet.read_started(now);
         }
         ui::poll_async(self.main, WM_POLL_DONE, rescan);
+        if self.manual {
+            self.paint(); // shows the ↻ indicator
+        }
     }
 
     /// True when the caller must not start a read now: a game is full screen (#1036), or it just
@@ -9087,7 +9189,8 @@ impl App {
         if self.loaded && devices.is_empty() && !self.hide_empty {
             want.push((NONE_KEY.into(), None));
         }
-        if self.manual && self.polling {
+        // Most reads are over sooner than it takes to appear: it comes in whole, then leaves.
+        if self.manual || self.presence.get(REFRESH_KEY).is_some_and(|p| !p.leaving && !p.frame().2) {
             want.push((REFRESH_KEY.into(), None));
         }
         arrive_and_leave(&mut self.shown, &mut self.presence, want)
@@ -9670,6 +9773,7 @@ impl App {
 
     /// The same kind of notification for a device that has finished charging.
     fn notify_charged(&mut self, name: &str) {
+        batteryhub::applog::line(&format!("fully charged, told: {name}"));
         self.notify_info(&trf("{name} is fully charged", &[("name", name)]), &tr("You can unplug it."));
     }
 
@@ -9749,7 +9853,6 @@ impl App {
         self.forget |= devices;
         self.manual = true;
         self.start_poll();
-        self.paint(); // shows the ↻ indicator
     }
 
     fn on_result(&mut self, mut fresh: Vec<DeviceStatus>) {
@@ -10468,6 +10571,12 @@ fn playing_or_watching() -> (bool, bool) {
     let mut state = 0u32;
     let asked = unsafe { CallNtPowerInformation(SystemExecutionState, None, 0, Some((&mut state as *mut u32).cast()), size_of::<u32>() as u32) };
     (playing, !playing && asked.is_ok() && state & ES_DISPLAY_REQUIRED.0 != 0)
+}
+
+/// The side of an icon beside the clock of `taskbar`. By its own scale: the system's is the one
+/// Windows was signed in with, and an icon of another size is stretched.
+fn tray_icon_size(taskbar: HWND) -> i32 {
+    unsafe { windows::Win32::UI::HiDpi::GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForWindow(taskbar).max(96)) }
 }
 
 /// BatteryHub's own icon for a notification (the level in it would say nothing more than the text).
@@ -12516,6 +12625,7 @@ unsafe fn show_menu_once(
                     let minutes = INTERVALS[id - ID_INTERVAL_BASE].0;
                     save_dword("RefreshMinutes", minutes);
                     SetTimer(Some(main), TIMER_POLL, minutes * 60_000, None);
+                    with_app(|a| a.manual_refresh(false)); // now, and then at that interval
                 }
                 id if (ID_KEEP_LEVEL_BASE..ID_KEEP_LEVEL_BASE + KEEP_LEVEL_HOURS.len()).contains(&id) => {
                     let hours = KEEP_LEVEL_HOURS[id - ID_KEEP_LEVEL_BASE].0;
@@ -12703,6 +12813,51 @@ const DONT_READ_QUESTION: &str = n_(
 const BATTERY_ONLY_QUESTION: &str = n_(
     "Use Battery only for {name}?\n\nIts battery history and statistics are deleted, and from now on nothing is recorded or worked out for it: only its level is shown. This cannot be undone."
 );
+
+const KEEP_LONGER_QUESTION: &str = n_(
+    "{name}: keep the battery history for longer?\n\nKept from now on: {time}. Once all of that is collected, the file with the data can be up to about {size} MB larger."
+);
+const KEEP_SHORTER_QUESTION: &str = n_(
+    "{name}: keep the battery history for a shorter time?\n\nKept from now on: {time}. All older data of this device will be deleted."
+);
+const KEEP_SHORTER_AGAIN: &str = n_(
+    "{name}: the older data is deleted now and cannot be brought back. Only this stays: {time}.\n\nDelete it?"
+);
+
+/// How large the data of `days` gets at most, in MB: about 400 changes a day, 6 bytes each, once
+/// more for each earbud. (Measured: 10 to 40 a day.)
+fn history_size(days: u32, buds: bool) -> String {
+    format!("{:.1}", f64::from(days) * 400.0 * 6.0 * if buds { 3.0 } else { 1.0 } / 1e6)
+}
+
+/// Another time to keep the measurements of `d` for: asked first, twice when some are deleted.
+fn keep_history(d: &DeviceStatus, days: u32) {
+    let before = settings::keep_days(SETTINGS_KEY, &d.key);
+    let Some(main) = with_app(|a| a.main).filter(|_| days != before) else { return };
+    let time = batteryhub::history::KEEP_DAYS.iter().find(|k| k.1 == days).map(|k| tr(k.0)).unwrap_or_default();
+    let ask = |text: &str| unsafe {
+        let text = trf(text, &[("name", &d.name), ("time", &time), ("size", &history_size(days, d.buds.is_some()))]);
+        let title = windows::core::HSTRING::from(tr("Keep the battery history for"));
+        MessageBoxW(Some(main), &windows::core::HSTRING::from(text), &title, MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_SETFOREGROUND) == IDYES
+    };
+    let shorter = days < before;
+    if !(if shorter { ask(KEEP_SHORTER_QUESTION) && ask(KEEP_SHORTER_AGAIN) } else { ask(KEEP_LONGER_QUESTION) }) {
+        return;
+    }
+    if !settings::set_keep_days(SETTINGS_KEY, &d.key, days) {
+        return show_profile_write_error(main);
+    }
+    if !shorter {
+        batteryhub::dashboard::notify_history_changed();
+    } else if !menu_history_edit(|a| a.edit_history(|h| {
+        if let Some(keep) = settings::history_keep(SETTINGS_KEY) {
+            h.prune(batteryhub::history::now_secs(), keep);
+        }
+    })) {
+        // Nothing was deleted: it is not said to be.
+        settings::set_keep_days(SETTINGS_KEY, &d.key, before);
+    }
+}
 
 /// Stage explicit edits until the complete history is available and the writer has saved them.
 fn commit_history_edit(
@@ -12898,6 +13053,7 @@ fn device_action(
             settings::set_battery_only(SETTINGS_KEY, &d.key, on);
             with_app(|a| a.card_cache.clear());
         }
+        DeviceAction::KeepHistory(days) => keep_history(d, days),
         DeviceAction::DontRead => {
             let Some(main) = with_app(|a| a.main) else { return };
             let text = trf(DONT_READ_QUESTION, &[("name", &d.name), ("page", &tr("My devices"))]);
@@ -13107,7 +13263,10 @@ fn perform_join(from: &DeviceStatus, to: &DeviceStatus) -> bool {
     })) {
         return false;
     }
+    // One series from now on, kept as long as the longer of the two was.
+    let days = settings::keep_days(SETTINGS_KEY, &from.key).max(settings::keep_days(SETTINGS_KEY, &to.key));
     settings::move_device_settings(SETTINGS_KEY, &from.key, &to.key);
+    settings::set_keep_days(SETTINGS_KEY, &to.key, days);
     settings::set_merged(SETTINGS_KEY, &from.key, &to.key);
     settings::clear_separated(SETTINGS_KEY, &from.key);
     settings::clear_separated(SETTINGS_KEY, &to.key);
@@ -13922,6 +14081,27 @@ fn widest(h: HWND, w: i32) -> i32 {
         }
         *most
     })
+}
+
+/// The room of the widgets on the left, `w` wide together, that start at `x`: after the devices'
+/// widget (the one of `devices`) when that stands there.
+fn left_row(x: i32, w: i32, devices: &[(i32, i32)], gap: i32) -> (i32, i32) {
+    let x = devices.iter().find(|d| d.0 < x + w && d.1 > x).map_or(x, |d| d.1 + gap);
+    (x, x + w)
+}
+
+#[cfg(test)]
+#[test]
+fn one_moved_to_the_left_stands_at_the_icons_not_after_those_put_by_hand() {
+    // Six put by hand at the left end; then the icons were aligned left, 0 to 700.
+    let (end, icons) = (1700, (0, 700));
+    let own: Vec<(i32, i32)> = [(6, 59), (65, 72), (137, 94), (231, 94), (325, 59), (384, 87)].into();
+    let left = left_row(706, 90, &[], 4);
+    assert_eq!(left, (706, 796));
+    let spots = settle(&own, &with_ends(vec![left, icons], end, 6), end, 8);
+    assert!(spots.iter().all(|x| x.is_some_and(|x| x >= 796)), "{spots:?}");
+    // The devices' widget on the left comes first.
+    assert_eq!(left_row(706, 90, &[(706, 800)], 4), (804, 894));
 }
 
 /// `left` of the sensors' widget (`w` wide, placed by `lay`) with the devices' widget at
@@ -15421,7 +15601,7 @@ mod tests {
     #[test]
     fn a_level_is_as_wide_as_its_digits() {
         let f = make_font(13, 400, "Segoe UI Variable Text", "Segoe UI", 0);
-        let wide = |t: &str| sensor_mask(mask(t, f, false), t, f, false, false).w;
+        let wide = |t: &str| sensor_mask(mask(t, f, false), t, f, false, (false, false)).w;
         assert_eq!(wide("11%"), wide("47%"));
         assert!(wide("0%") < wide("10%") && wide("10%") < wide("100%"));
     }
@@ -15445,13 +15625,21 @@ mod tests {
     #[test]
     fn the_percent_sign_can_be_smaller_and_fainter() {
         let f = make_font(20, 400, "Segoe UI", "Segoe UI", 0);
-        let (plain, small, number) = (level_text("88%", f, false, false), level_text("88%", f, false, true), mask("88", f, false));
-        assert!(small.w < plain.w && small.w > number.w && small.h == number.h);
+        let (plain, small, number) = (level_text("88%", f, false, (false, false)), level_text("88%", f, false, (true, false)), mask("88", f, false));
+        assert!(small.w <= plain.w + 2 && small.w > number.w && small.h == number.h);
+        // Lower than the number, and standing on its line.
+        let ink = |row: i32| (number.w..small.w).any(|x| small.a[(row * small.w + x) as usize] > 0);
+        assert!(!ink(0) && !ink(1) && ink(small.h - 1));
         // The number is as it was, the sign fainter.
         let most = |m: &Mask, from: i32| (0..m.h).flat_map(|y| (from..m.w).map(move |x| (y * m.w + x) as usize)).map(|i| m.a[i]).max().unwrap();
         assert!(most(&small, 0) > 230 && (60..=153).contains(&most(&small, number.w)));
-        assert_eq!(level_text("41 °C", f, false, true).a, mask("41 °C", f, false).a);
-        assert!(level_text("88% 88%", f, false, true).w > 2 * small.w);
+        assert_eq!(level_text("41 °C", f, false, (true, false)).a, mask("41 °C", f, false).a);
+        // The unit of a temperature has a switch of its own; both in one text.
+        let of = |text, small| level_text(text, f, false, small).w;
+        assert!(of("41 °C", (false, true)) < of("41 °C", (true, false))); // no space before it
+        assert!(of("5% 41 °C", (true, true)) < of("5% 41 °C", (true, false)) && of("5% 41 °C", (false, true)) < of("5% 41 °C", (false, false)));
+        assert_eq!(signs("5% 41 °C", (true, true)), [("5".into(), "%".into()), (" 41 ".into(), "°C".into())]);
+        assert!(level_text("88% 88%", f, false, (true, false)).w > 2 * small.w);
     }
 
     /// A volume turned quickly: the number of now, not an old one that starts to roll again and again.
@@ -15504,6 +15692,35 @@ mod tests {
         let (load, temperature) = (of(None, true), of(warm(), true));
         assert!(load.0 != temperature.0 && load.1 != temperature.1 && temperature.2 == 1);
         assert_eq!(of(None, false), of(warm(), false));
+    }
+
+    #[test]
+    fn every_style_shows_a_device_and_its_bolt_come_and_go() {
+        for (ring, show_bar, compact, percent_off) in [(false, false, false, false), (true, false, false, false), (false, true, false, false), (false, false, true, false), (false, false, false, true)] {
+            let mut app = App { ring, show_bar, compact, percent_off, ..Default::default() };
+            let mut draw = |d: DeviceStatus, p: f32| {
+                let items = [Item { key: d.key.clone(), dev: Some(d), vis: Some(0), f: 1.0, p }];
+                let mut v = View::default();
+                let pieces = app.pieces(&items, 1.0, false);
+                app.render_row(Some(&mut v), &pieces, &items, 48, 1.0, 0.0, false, 8.0);
+                (v.size.cx, v.px.iter().map(|p| u64::from((p >> 24).saturating_sub(1))).sum::<u64>())
+            };
+            let style = format!("ring {ring} bar {show_bar} compact {compact} icon only {percent_off}");
+            let (width, full) = draw(speaker(50), 1.0);
+            let half = draw(speaker(50), 0.5).1;
+            assert!(0 < half && half < full && draw(speaker(50), 0.0).1 == 0, "{style}");
+            if ring || compact {
+                continue; // the ring opens for its bolt; stacked the icon may be the wider line
+            }
+            // Plugged in: the bolt makes its room bit by bit. A sleeping one fades.
+            let plugged = DeviceStatus { charging: true, ..speaker(50) };
+            draw(plugged.clone(), 1.0);
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            let part = draw(plugged.clone(), 1.0).0;
+            std::thread::sleep(std::time::Duration::from_millis(450));
+            let whole = draw(plugged, 1.0).0;
+            assert!(width < part && part < whole, "{style}: {width} {part} {whole}");
+        }
     }
 
     #[test]
@@ -16184,6 +16401,10 @@ mod tests {
         assert_eq!(mark("Wi-Fi (2.4 GHz)", "Headset", None), Some((GLYPH_WIFI, false)));
         assert_eq!(mark("2.4 GHz receiver", "Headset", None), Some((GLYPH_WIFI, false)));
         assert_eq!(mark("USB cable", "PRO 2 LIGHTSPEED", Some(0x046D)), Some((GLYPH_USB, false)));
+        // Only a cable to the computer has the cable's icon: not a receiver, whatever plugs in by USB.
+        assert_eq!(mark("USB base station", "Headset", None), Some((GLYPH_WIFI, false)));
+        assert_eq!(mark("USB / Bluetooth", "G522", Some(0x046D)), Some((GLYPH_WIFI, true)));
+        assert_eq!(mark("Razer receiver", "Mouse", None), Some((GLYPH_WIFI, false)));
         assert_eq!(mark("HID", "Controller", None), Some((GLYPH_HID, false)));
         assert_eq!(mark("2.4 GHz receiver", "PRO 2 LIGHTSPEED", Some(0x046D)), Some((GLYPH_WIFI, true)));
         assert_eq!(mark("2.4 GHz receiver", "My mouse", Some(0x046D)), Some((GLYPH_WIFI, true))); // renamed too
@@ -16327,6 +16548,7 @@ mod tests {
         // The icon keeps its colour.
         assert_eq!(pieces_of(&mut app, speaker(25))[0].color, white);
         // On power: the normal colour, and the green bolt.
+        app.rings.clear(); // from the start, not just plugged in
         let p = pieces_of(&mut app, DeviceStatus { charging: true, ..speaker(25) });
         assert_eq!(p[1].color, white);
         assert_eq!(p.last().unwrap().color, ui::charging_color(false));
@@ -16509,6 +16731,8 @@ mod tests {
             app.render_row(Some(&mut view), &p, &[item], 48, 1.0, 0.0, false, 8.0);
             assert!(view.size.cx > 0 && view.size.cy == 48);
 
+            // Charging from the start: the bolt is there at once.
+            app.rings.clear();
             let pc = pieces_of(&mut app, charging.clone());
             let expected_charging = if ring { expected_non_charging } else { expected_non_charging + 1 };
             assert_eq!(pc.len(), expected_charging, "charging ring={ring} pct={show_percent} bar={show_bar}");
@@ -16561,6 +16785,11 @@ mod tests {
         app.poll_for_vibration(true);
         app.manual_refresh(true);
         assert!(app.manual && app.forget && app.pending_change);
+
+        // The battery levels alone too: a quick read asks only some of the devices.
+        let mut app = App { polling: true, ..Default::default() };
+        app.manual_refresh(false);
+        assert!(app.manual && !app.forget && app.pending_change);
     }
 
     #[test]

@@ -304,8 +304,13 @@ pub const MOUSE_TAB: u8 = 3;
 const SECTIONS: [(usize, &str, char); 3] =
     [(BATTERY_TAB, n_("Battery"), '\u{E83F}'), (HISTORY_TAB, n_("History"), '\u{E81C}'), (MOUSE_TAB as usize, n_("Configure"), '\u{E9E9}')];
 /// The periods of the History section.
-const RANGES: [(&str, u64); 4] =
-    [(n_("24 hours"), 24 * 3600), (n_("3 days"), 3 * 24 * 3600), (n_("7 days"), 7 * 24 * 3600), (n_("30 days"), history::KEEP_SECS)];
+const RANGES: [(&str, u64); 8] = {
+    const DAY: u64 = 24 * 3600;
+    const fn kept(i: usize) -> (&'static str, u64) {
+        (history::KEEP_DAYS[i].0, history::KEEP_DAYS[i].1 as u64 * DAY)
+    }
+    [(n_("24 hours"), DAY), (n_("3 days"), 3 * DAY), (n_("7 days"), 7 * DAY), kept(0), kept(1), kept(2), kept(3), kept(4)]
+};
 const ID_TAB: u32 = 1; // + section number
 const ID_RANGE: u32 = 10; // + range
 const ID_RENAME: u32 = 20;
@@ -1253,16 +1258,17 @@ pub fn fmt_when(t: u64, now: u64) -> String {
     } else if now.saturating_sub(t) < 6 * 86_400 {
         format!("{} {:02}:{:02}", tr(DAYS[l.weekday as usize % 7]), l.hour, l.minute)
     } else {
-        format!("{} {:02}:{:02}", fmt_day(t), l.hour, l.minute)
+        format!("{} {:02}:{:02}", fmt_day(t, now), l.hour, l.minute)
     }
 }
 
-/// "12 Dec", in the language's order.
-fn fmt_day(t: u64) -> String {
+/// "12 Dec", in the language's order; with the year when it is not clear which one.
+fn fmt_day(t: u64, now: u64) -> String {
     const MONTHS: [&str; 12] =
         [n_("Jan"), n_("Feb"), n_("Mar"), n_("Apr"), n_("May"), n_("Jun"), n_("Jul"), n_("Aug"), n_("Sep"), n_("Oct"), n_("Nov"), n_("Dec")];
     let l = local(t);
-    trf("{month} {day}", &[("month", &tr(MONTHS[(l.month as usize).clamp(1, 12) - 1])), ("day", &l.day.to_string())])
+    let day = trf("{month} {day}", &[("month", &tr(MONTHS[(l.month as usize).clamp(1, 12) - 1])), ("day", &l.day.to_string())]);
+    if now.saturating_sub(t) > 300 * 86_400 { format!("{day} {}", l.year) } else { day }
 }
 
 /// "5 min ago", "3 h ago", "2 d ago".
@@ -1618,7 +1624,13 @@ struct Dash {
     /// Earbuds: each bud's own history (empty otherwise).
     series_l: Vec<Point>,
     series_r: Vec<Point>,
+    /// Of the last 30 days.
     stats: Stats,
+    /// Of everything kept: the first reading, and the sessions on battery and on power.
+    first_reading: Option<u64>,
+    all_sessions: (Vec<stats::Session>, Vec<stats::Session>),
+    /// How many seconds this device's readings are kept.
+    keep: u64,
     tab: usize,
     /// History: the chosen period and the opened list (Some(true): sessions on power).
     range: usize,
@@ -1744,6 +1756,9 @@ impl Dash {
             series_l: Vec::new(),
             series_r: Vec::new(),
             stats: Stats::default(),
+            first_reading: None,
+            all_sessions: Default::default(),
+            keep: history::KEEP_SECS,
             tab,
             range: 1,
             sessions_open: None,
@@ -1825,12 +1840,21 @@ impl Dash {
         self.series = h.series(&self.status.key);
         self.series_l = h.series(&format!("{}#L", self.status.key));
         self.series_r = h.series(&format!("{}#R", self.status.key));
+        let period = self.ranges()[self.range].1;
+        if !self.hwnd.0.is_null() {
+            self.keep = u64::from(crate::settings::keep_days(SETTINGS_KEY, &self.status.key)) * 24 * 3600;
+        }
+        // The same period, or the next shorter one this device has.
+        self.range = self.ranges().iter().rposition(|r| r.1 <= period).unwrap_or(0);
         self.recompute();
     }
 
     fn recompute(&mut self) {
         let current = self.status.has_live_state().then_some((self.status.percent, self.status.charging && !self.status.is_full()));
-        self.stats = stats::compute(&self.series, current);
+        self.stats = stats::compute(history::recent(&self.series), current);
+        let all = stats::compute(&self.series, current);
+        self.first_reading = all.first_reading;
+        self.all_sessions = (all.discharges, all.charges);
         self.dirty = true;
     }
 
@@ -2623,6 +2647,7 @@ impl Dash {
             return;
         }
         let (w, h) = self.client();
+        gui::set_stroke(self.s);
         self.step_scroll();
         let kept = self.keep_shown((w, h));
         if self.base.as_ref().is_none_or(|b| b.size() != (w, h)) {
@@ -3199,7 +3224,7 @@ impl Dash {
             (n_("Connection"), if d.via.is_empty() { "-".into() } else { tr(&d.via) }),
             (n_("Hardware ID"), d.hw_text().unwrap_or_else(|| "-".into())),
             (n_("Readings stored"), trf("{count} (30 days)", &[("count", &self.stats.readings.to_string())])),
-            (n_("History since"), self.stats.first_reading.map(|t| fmt_when(t, now)).unwrap_or_else(|| "-".into())),
+            (n_("History since"), self.first_reading.map(|t| fmt_when(t, now)).unwrap_or_else(|| "-".into())),
             (n_("Device key"), d.key.clone()),
         ];
         // Its name may be the user's by now: here it still says that an add-on reads it.
@@ -4033,6 +4058,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                     d.base = None;
                     d.dirty = true;
                 });
+                crate::ui::window_icons(hwnd);
                 let _ = SetWindowPos(hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
                 LRESULT(0)
             }
@@ -4422,6 +4448,7 @@ pub fn run_standalone(args: &[String]) {
         let _ = DeleteMenu(GetSystemMenu(hwnd, false), SC_MAXIMIZE, MF_BYCOMMAND);
         let theme = Theme::of(look.palette(crate::ui::apps_are_light()));
         gui::style_borderless(hwnd, &theme);
+        crate::ui::window_icons(hwnd);
         let s = ui_scale(GetDpiForWindow(hwnd), look.scale);
         let mut d = Dash::new(hwnd, status, reported, theme, s, if tab >= ADDON_TABS { BATTERY_TAB } else { tab });
         if tab >= ADDON_TABS {

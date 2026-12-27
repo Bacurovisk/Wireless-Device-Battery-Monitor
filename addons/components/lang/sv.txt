@@ -36,3 +36,7 @@ Load = Belastning
 Temperature = Temperatur
 New values every = Nya värden var
 Disks to show = Diskar som visas
+Smaller, grey °C sign = Mindre, grått °C-tecken
+Network speed in = Nätverkshastighet i
+Bytes (MB/s) = Byte (MB/s)
+Bits (Mb/s) = Bitar (Mb/s)

@@ -268,7 +268,9 @@ pub fn check_updates() -> Result<Vec<(&'static str, bool)>, String> {
             sums = Some(release_sums()?);
         }
         let have = std::fs::read(program(o.id)).map_err(|e| e.to_string()).and_then(|b| crate::update::sha256_hex(&b))?;
-        out.push((o.id, expected(sums.as_deref().unwrap_or_default(), o.id)? != have));
+        // The file this program was built with is no older than the published one.
+        let own = o.built_with.is_some_and(|h| h.eq_ignore_ascii_case(&have));
+        out.push((o.id, !own && expected(sums.as_deref().unwrap_or_default(), o.id)? != have));
     }
     Ok(out)
 }

@@ -149,7 +149,7 @@ fn radio(id: usize) -> bool {
         return false;
     }
     if let Some((_, a)) = settings::decode_menu_id(id) {
-        return matches!(a, D::CardDismiss(_) | D::CardOpen(_) | D::Threshold(_) | D::IconColor(_) | D::CustomColor | D::Buds(_) | D::CardBgDim(_));
+        return matches!(a, D::CardDismiss(_) | D::CardOpen(_) | D::Threshold(_) | D::IconColor(_) | D::CustomColor | D::Buds(_) | D::CardBgDim(_) | D::KeepHistory(_));
     }
     matches!(id, ID_SIDE_RIGHT | ID_SIDE_LEFT | ID_SIDE_BEFORE | ID_SIDE_ICONS | ID_LANG_AUTO |
         ID_MONITOR_ALL..=ID_MONITOR_GONE |
@@ -227,7 +227,7 @@ fn section_of(row: &Item) -> usize {
             | D::ResetCardBackground | D::CardBgDim(_) | D::ToggleDpi,
         ) => 2,
         Some(D::Threshold(_) | D::ToggleRedIcon | D::BatteryAlerts) => 3,
-        Some(D::ToggleBatteryOnly | D::ToggleRiseCharging | D::ResetHistory | D::SaveProfile(_) | D::DontRead) => 4,
+        Some(D::KeepHistory(_) | D::ToggleBatteryOnly | D::ToggleRiseCharging | D::ResetHistory | D::SaveProfile(_) | D::DontRead) => 4,
         _ => 0,
     }
 }

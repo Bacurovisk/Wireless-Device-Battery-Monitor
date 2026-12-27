@@ -220,6 +220,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 with(|d| {
                     d.s = (wp.0 & 0xFFFF) as f32 / 96.0;
                 });
+                crate::ui::window_icons(hwnd);
                 let _ = SetWindowPos(hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
                 with(|d| {
                     let _old_fonts = std::mem::take(&mut d.fonts);
@@ -283,6 +284,7 @@ pub fn run_standalone(args: &[String]) {
         };
         let theme = Theme::current();
         gui::style_frame(hwnd, &theme);
+        crate::ui::window_icons(hwnd);
         let edit = CreateWindowExW(
             WINDOW_EX_STYLE::default(),
             w!("EDIT"),

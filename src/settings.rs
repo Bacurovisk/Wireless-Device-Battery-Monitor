@@ -453,6 +453,31 @@ pub fn set_battery_only(settings_key: &str, device_key: &str, on: bool) -> bool 
     set_dword(settings_key, "BatteryOnly", device_key, on as u32)
 }
 
+/// How many days the measurements of a device are kept (`history::KEEP_DAYS`). A number this version
+/// does not offer counts too: nothing is deleted for not knowing it.
+pub fn keep_days(settings_key: &str, device_key: &str) -> u32 {
+    dword(settings_key, "KeepDays", device_key).unwrap_or(0).max(crate::history::KEEP_DAYS[0].1)
+}
+
+pub fn set_keep_days(settings_key: &str, device_key: &str, days: u32) -> bool {
+    if days > crate::history::KEEP_DAYS[0].1 {
+        return set_dword(settings_key, "KeepDays", device_key, days);
+    }
+    inst::create(HKCU, &sub(settings_key, "KeepDays")).is_some_and(|k| k.get(device_key).is_none() || k.delete_value(device_key))
+}
+
+/// How many seconds the measurements of each device are kept, for `History::prune`; a joined
+/// connection's as long as those of the device it belongs to. None: the settings cannot be read, so
+/// nothing may be deleted.
+pub fn history_keep(settings_key: &str) -> Option<impl Fn(&str) -> u64 + use<>> {
+    inst::open(HKCU, settings_key, false)?;
+    let days: HashMap<String, u64> = inst::open(HKCU, &sub(settings_key, "KeepDays"), false)
+        .map(|k| k.values().into_iter().filter_map(|(n, _, d)| Some((n, u32::from_str_radix(d.trim_start_matches("0x"), 16).ok()? as u64))).collect())
+        .unwrap_or_default();
+    let merged = merged_targets(settings_key);
+    Some(move |key: &str| days.get(&resolve_merged(&merged, key)).map_or(0, |d| d * 24 * 3600).max(crate::history::KEEP_SECS))
+}
+
 /// "Glowing icon": the device's icon on the strip has a soft glow in its own colour.
 pub fn glow(settings_key: &str, device_key: &str) -> bool {
     dword(settings_key, "Glow", device_key).is_some_and(|v| v != 0)
@@ -966,8 +991,8 @@ pub fn with_new_first(saved: &[String], new: &[String]) -> Vec<String> {
 
 // ---- forgetting devices that are gone ---------------------------------------------------------
 
-/// A device not seen for this long is forgotten: its place, name and settings go (its
-/// their measurements stay for history::KEEP_SECS).
+/// A device not seen for this long is forgotten: its place, name, settings and measurements go,
+/// unless a longer time was chosen for those.
 pub const FORGET_SECS: u64 = 7 * 24 * 3600;
 
 /// Per-device settings, by subkey (a value per device key).
@@ -992,6 +1017,7 @@ const DEVICE_SUBKEYS: &[&str] = &[
     "CardChart",
     "CardTime",
     "BatteryOnly",
+    "KeepDays",
     "RiseCharging",
     "Glow",
     "Merged",
@@ -1329,7 +1355,9 @@ pub fn forget_unseen(settings_key: &str, now: u64) -> Vec<String> {
         mark_seen(settings_key, &undated, now);
     }
     let merged = merged_targets(settings_key);
-    let kept_roots: HashSet<_> = kept(settings_key).iter().map(|k| resolve_merged(&merged, k)).collect();
+    // Years of measurements were asked for: they are not lost with a week in a drawer.
+    let long: HashSet<String> = inst::open(HKCU, &sub(settings_key, "KeepDays"), false).map(|k| k.values().into_iter().map(|v| v.0).collect()).unwrap_or_default();
+    let kept_roots: HashSet<_> = kept(settings_key).iter().chain(&long).map(|k| resolve_merged(&merged, k)).collect();
     let mut gone = expired(&seen, &merged, now);
     gone.retain(|k| !kept_roots.contains(&resolve_merged(&merged, k)));
     if gone.is_empty() {
@@ -1390,6 +1418,8 @@ const ITEM_SAVE_PROFILE_FIRST: usize = 15;
 const ITEM_DPI: usize = 63;
 const ITEM_CARD_DELAY: usize = 64; // + index into HOVER_DELAYS
 const ITEM_SETTINGS: usize = 69;
+const ITEM_KEEP_HISTORY: usize = 70; // + index into KEEP_DAYS
+const _: () = assert!(ITEM_KEEP_HISTORY + crate::history::KEEP_DAYS.len() <= STRIDE);
 const _: () = assert!(ITEM_CARD_BG_DIM + CARD_BG_DIMS.len() <= ITEM_DPI && ITEM_DPI < STRIDE);
 const _: () = assert!(ITEM_COLOR_PRESET + PRESETS.len() <= ITEM_HOVER_CARD && ITEM_BATTERY_ONLY < STRIDE && ITEM_KEEP < STRIDE);
 const _: () = assert!(ITEM_THRESHOLD + THRESHOLDS.len() <= ITEM_SAVE_PROFILE_FIRST && ITEM_SAVE_PROFILE_FIRST + DeviceProfile::ALL.len() <= ITEM_MOVE_BACK && ITEM_RESET_HISTORY < STRIDE);
@@ -1465,6 +1495,8 @@ pub enum DeviceAction {
     /// How long the mouse must rest before an "On hover" card or tooltip opens, in milliseconds.
     CardDelay(u32),
     ToggleBatteryOnly,
+    /// Days.
+    KeepHistory(u32),
     /// BatteryHub leaves the device alone, after a question (#1151).
     DontRead,
     ToggleRiseCharging,
@@ -1777,6 +1809,13 @@ pub fn append_device_menus(
             }
             // No icon here on purpose: ModernMenu draws a check mark for checked items and the
             // item's glyph for unchecked ones. A CHECK glyph would show a tick in both states.
+            if !sys && !only && let Ok(times) = CreatePopupMenu() {
+                let current = keep_days(settings_key, &d.key);
+                for (j, (name, days)) in crate::history::KEEP_DAYS.iter().enumerate() {
+                    let _ = AppendMenuW(times, MF_STRING | checked(*days == current), id(ITEM_KEEP_HISTORY + j), &hs(&tr(name)));
+                }
+                attach_submenu(sub, times, &tr("Keep the battery history for"), icons, glyph::HISTORY);
+            }
             if !sys {
                 let check = if only { MF_CHECKED } else { MF_UNCHECKED };
                 let _ = AppendMenuW(sub, MF_STRING | check, id(ITEM_BATTERY_ONLY), &hs(&tr("Battery only (no history, statistics or forecast)")));
@@ -2080,6 +2119,7 @@ pub fn decode_menu_id(id: usize) -> Option<(usize, DeviceAction)> {
         ITEM_CARD_CHART => DeviceAction::ToggleCardChart,
         ITEM_CARD_TIME => DeviceAction::ToggleCardTime,
         ITEM_BATTERY_ONLY => DeviceAction::ToggleBatteryOnly,
+        i if (ITEM_KEEP_HISTORY..ITEM_KEEP_HISTORY + crate::history::KEEP_DAYS.len()).contains(&i) => DeviceAction::KeepHistory(crate::history::KEEP_DAYS[i - ITEM_KEEP_HISTORY].1),
         ITEM_DONT_READ => DeviceAction::DontRead,
         ITEM_RISE_CHARGING => DeviceAction::ToggleRiseCharging,
         ITEM_GLOW => DeviceAction::ToggleGlow,

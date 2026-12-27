@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{CloseHandle, FILETIME};
 use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS};
 use windows::Win32::System::Performance::*;
-use windows::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX};
+use windows::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX, PROCESS_MEMORY_COUNTERS_EX2};
 use windows::Win32::System::Threading::{GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
 
 const ROWS: usize = 3;
@@ -21,7 +21,7 @@ pub enum What {
 
 /// An icon's pixels: ICON x ICON, premultiplied ARGB.
 pub type Icon = Arc<Vec<u32>>;
-pub const ICON: i32 = 32;
+pub const ICON: i32 = 64;
 
 #[derive(Clone)]
 pub struct Row {
@@ -116,12 +116,23 @@ fn paths() -> HashMap<String, String> {
 fn icon_of(path: &str) -> Option<Icon> {
     use windows::Win32::Graphics::Gdi::*;
     use windows::Win32::UI::Shell::{SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGetFileInfoW};
-    use windows::Win32::UI::WindowsAndMessaging::{DI_NORMAL, DestroyIcon, DrawIconEx};
+    use windows::Win32::UI::WindowsAndMessaging::{DI_NORMAL, DestroyIcon, DrawIconEx, HICON, PrivateExtractIconsW};
     unsafe {
+        // The shell gives 32 pixels at most, too few for a screen at 200 %: the program's own first.
         let mut info = SHFILEINFOW::default();
-        let got = SHGetFileInfoW(&windows::core::HSTRING::from(path), Default::default(), Some(&mut info), size_of::<SHFILEINFOW>() as u32, SHGFI_ICON | SHGFI_LARGEICON);
-        if got == 0 || info.hIcon.is_invalid() {
-            return None;
+        let mut own = [HICON::default()];
+        let mut file = [0u16; 260];
+        let name: Vec<u16> = path.encode_utf16().collect();
+        if name.len() < file.len() {
+            file[..name.len()].copy_from_slice(&name);
+            PrivateExtractIconsW(&file, 0, ICON, ICON, Some(&mut own), None, 0);
+        }
+        info.hIcon = own[0];
+        if info.hIcon.is_invalid() {
+            let got = SHGetFileInfoW(&windows::core::HSTRING::from(path), Default::default(), Some(&mut info), size_of::<SHFILEINFOW>() as u32, SHGFI_ICON | SHGFI_LARGEICON);
+            if got == 0 || info.hIcon.is_invalid() {
+                return None;
+            }
         }
         let dc = CreateCompatibleDC(None);
         let bi = BITMAPINFO {
@@ -163,18 +174,28 @@ fn processes() -> HashMap<u32, String> {
     out
 }
 
-/// CPU time used so far (100 ns) and private memory (bytes) of a process we may look at.
+/// CPU time used so far (100 ns) and memory (bytes, as Task Manager counts it: its own, and really
+/// in RAM, not what it only reserved) of a process we may look at.
 fn usage(pid: u32) -> Option<(u64, u64)> {
     unsafe {
         let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
         let (mut a, mut b, mut kernel, mut user) = (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
         let times = GetProcessTimes(h, &mut a, &mut b, &mut kernel, &mut user);
-        let mut mem = PROCESS_MEMORY_COUNTERS_EX::default();
-        let _ = K32GetProcessMemoryInfo(h, &mut mem as *mut _ as *mut PROCESS_MEMORY_COUNTERS, size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32);
+        let mut mem = PROCESS_MEMORY_COUNTERS_EX2::default();
+        let mut private = 0;
+        if K32GetProcessMemoryInfo(h, (&raw mut mem).cast::<PROCESS_MEMORY_COUNTERS>(), size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32).as_bool() {
+            private = mem.PrivateWorkingSetSize;
+        } else {
+            // An older Windows 10 does not say that: the nearest it has.
+            let mut mem = PROCESS_MEMORY_COUNTERS_EX::default();
+            if K32GetProcessMemoryInfo(h, (&raw mut mem).cast::<PROCESS_MEMORY_COUNTERS>(), size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32).as_bool() {
+                private = mem.PrivateUsage.min(mem.WorkingSetSize);
+            }
+        }
         let _ = CloseHandle(h);
         times.ok()?;
         let t = |f: FILETIME| (f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64;
-        Some((t(kernel) + t(user), mem.PrivateUsage as u64))
+        Some((t(kernel) + t(user), private as u64))
     }
 }
 
@@ -298,6 +319,14 @@ mod tests {
         let each = [("chrome", 300.0), ("game", 500.0), ("chrome", 400.0), ("idle", 0.0)].map(|(n, v)| (n.to_owned(), v * (1u64 << 20) as f64));
         assert_eq!(ranked(What::Ram, each.into_iter()), [("chrome".to_owned(), "700 MB".to_owned()), ("game".to_owned(), "500 MB".to_owned())]);
         assert_eq!(pid_of("pid_1234_luid_0x0_phys_0_eng_0_engtype_3D"), Some(1234));
+    }
+
+    #[test]
+    fn a_programs_icon_is_drawn() {
+        let explorer = format!("{}\\explorer.exe", std::env::var("WINDIR").unwrap());
+        let icon = icon_of(&explorer).unwrap();
+        assert_eq!(icon.len(), (ICON * ICON) as usize);
+        assert!(icon.iter().any(|p| p >> 24 == 255));
     }
 
     #[test]

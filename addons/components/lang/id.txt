@@ -36,3 +36,7 @@ Load = Beban
 Temperature = Suhu
 New values every = Nilai baru setiap
 Disks to show = Disk yang ditampilkan
+Smaller, grey °C sign = Tanda °C lebih kecil dan abu-abu
+Network speed in = Kecepatan jaringan dalam
+Bytes (MB/s) = Byte (MB/s)
+Bits (Mb/s) = Bit (Mb/s)

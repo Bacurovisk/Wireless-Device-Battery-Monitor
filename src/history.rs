@@ -1,4 +1,4 @@
-//! Battery levels of the last 30 days, per device: the hover card's chart (last 24 hours), the
+//! Battery levels of the last 30 days (or of the years chosen for a device), per device: the hover card's chart (last 24 hours), the
 //! dashboard and the statistics.
 //!
 //! Only real readings are stored. A reading is stored when the level or the charging state
@@ -17,8 +17,16 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// How long points are kept.
+/// How long points are kept, unless a longer time is chosen for the device (`KEEP_DAYS`).
 pub const KEEP_SECS: u64 = 30 * 24 * 3600;
+/// The choices of how long a device's points are kept, in days.
+pub const KEEP_DAYS: [(&str, u32); 5] = [
+    (crate::i18n::n_("30 days"), 30),
+    (crate::i18n::n_("1 year"), 365),
+    (crate::i18n::n_("2 years"), 730),
+    (crate::i18n::n_("3 years"), 1095),
+    (crate::i18n::n_("5 years"), 1826),
+];
 /// An unchanged level is stored again after this long.
 pub const STEP_SECS: u64 = 600;
 /// The device was charging (on power) at this reading.
@@ -74,6 +82,35 @@ pub fn now_secs() -> u64 {
 /// interval of `minutes`.
 pub fn gap_limit(minutes: u32) -> u64 {
     (2 * minutes as u64 * 60).max(15 * 60) + 60
+}
+
+/// The first of `pts` to keep when those before `from` go.
+fn first_kept(pts: &[Point], from: u64) -> usize {
+    let first = pts.iter().position(|p| p.t >= from).unwrap_or(pts.len());
+    if first < pts.len() && first > 0 && !pts[first].starts() { first - 1 } else { first }
+}
+
+/// The part of a series from the last KEEP_SECS.
+pub fn recent(pts: &[Point]) -> &[Point] {
+    &pts[first_kept(pts, now_secs().saturating_sub(KEEP_SECS))..]
+}
+
+/// Leaves out the points before `until` between two others of the same stretch with the same level
+/// and state: they say nothing more, and years of them would be a large file.
+fn thin_out(pts: &mut Vec<Point>, until: u64) {
+    let old = pts.partition_point(|p| p.t < until);
+    if old < 3 {
+        return;
+    }
+    let same = |a: &Point, b: &Point| a.level == b.level && a.flags & !START == b.flags & !START && !b.starts();
+    let mut kept = 1;
+    for i in 1..old - 1 {
+        if !same(&pts[kept - 1], &pts[i]) || !same(&pts[i], &pts[i + 1]) {
+            pts[kept] = pts[i];
+            kept += 1;
+        }
+    }
+    pts.drain(kept..old - 1);
 }
 
 impl History {
@@ -134,18 +171,20 @@ impl History {
         }
     }
 
-    /// Drops points older than KEEP_SECS and devices left without points. The newest point before
-    /// the cut stays while the stretch goes on, so the level at its start is known.
-    /// True if anything went.
-    pub fn prune(&mut self, now: u64) -> bool {
-        let from = now.saturating_sub(KEEP_SECS);
+    /// Drops points older than `keep` seconds of their device's key, and devices left without points.
+    /// The newest point before the cut stays while the stretch goes on, so the level at its start is
+    /// known. Of what is older than KEEP_SECS only the changes stay. True if anything went.
+    pub fn prune(&mut self, now: u64, keep: impl Fn(&str) -> u64) -> bool {
         let mut changed = false;
-        for s in self.devices.values_mut() {
+        for (key, s) in &mut self.devices {
+            // A bud and a copy from before a join are kept as long as their device.
+            let key = key.strip_suffix("#before").unwrap_or(key);
+            let key = key.strip_suffix("#L").or(key.strip_suffix("#R")).unwrap_or(key);
+            let from = now.saturating_sub(keep(key));
             let n = s.pts.len();
             s.pts.retain(|p| p.t <= now + 300);
-            let first = s.pts.iter().position(|p| p.t >= from).unwrap_or(s.pts.len());
-            let keep_from = if first < s.pts.len() && first > 0 && !s.pts[first].starts() { first - 1 } else { first };
-            s.pts.drain(..keep_from);
+            s.pts.drain(..first_kept(&s.pts, from));
+            thin_out(&mut s.pts, now.saturating_sub(KEEP_SECS));
             if s.pts.is_empty() && s.pending.is_some_and(|p| p.t < from) {
                 s.pending = None;
             }
@@ -173,6 +212,11 @@ impl History {
         v
     }
 
+    /// `series` of the last KEEP_SECS: what the statistics are about.
+    pub fn recent(&self, key: &str) -> Vec<Point> {
+        recent(&self.series(key)).to_vec()
+    }
+
     /// Combines the readings of two connections of one physical device under `to` (#644).
     /// Points are sorted by time (the kept key wins an exact tie) and START flags are rebuilt
     /// with `gap`, so the shared statistics never bridge time that was not measured.
@@ -192,9 +236,13 @@ impl History {
             pts.sort_by_key(|p| p.t);
             pts.dedup_by_key(|p| p.t);
             let mut prev: Option<u64> = None;
+            // Long after the reading before it without START: only the changes are left there (see
+            // `thin_out`), the device was read all the time.
+            let recent = now_secs().saturating_sub(KEEP_SECS);
             for p in &mut pts {
+                let started = p.starts() || p.t >= recent;
                 p.flags &= !START;
-                if prev.is_none_or(|t| p.t.saturating_sub(t) > gap) {
+                if prev.is_none_or(|t| started && p.t.saturating_sub(t) > gap) {
                     p.flags |= START;
                 }
                 prev = Some(p.t);
@@ -417,7 +465,6 @@ impl History {
             saved.pending = live.pending;
             loaded.mark_dirty();
         }
-        loaded.prune(now_secs());
         *self = loaded;
         Ok(())
     }
@@ -751,15 +798,52 @@ mod tests {
         h.record("a", 10, 50, false, false, u64::MAX);
         h.record("a", 10 + KEEP_SECS, 40, false, false, u64::MAX);
         h.record("b", 20, 90, false, false, GAP);
-        assert!(h.prune(10 + KEEP_SECS + 15));
+        let keep = |_: &str| KEEP_SECS;
+        assert!(h.prune(10 + KEEP_SECS + 15, keep));
         // a@10 continues into the kept point, so it stays as the level at the window's start.
         assert_eq!(h.points("a").len(), 2);
         assert!(h.points("b").is_empty());
         // Once a newer point is past the cut too, it goes.
         h.record("a", 20 + KEEP_SECS + 700, 39, false, false, u64::MAX);
-        h.prune(20 + 2 * KEEP_SECS);
+        h.prune(20 + 2 * KEEP_SECS, keep);
         assert_eq!(h.points("a").len(), 2);
         assert_eq!(h.points("a")[0].t, 10 + KEEP_SECS);
+    }
+
+    #[test]
+    fn a_device_with_a_longer_time_keeps_its_changes_that_long() {
+        let day = 86_400;
+        let mut h = History::default();
+        // 100 days of use: 1 % less every two hours, read all the time.
+        for i in 0..100 * day / 600 {
+            for key in ["a", "a#L", "b", "a#before"] {
+                h.record(key, 10 + i * 600, 99 - (i / 12 % 90) as i32, false, false, GAP);
+            }
+        }
+        h.flush();
+        let (now, whole) = (10 + 100 * day, h.series("a"));
+        assert!(h.prune(now, |key| if key == "a" { 365 * day } else { KEEP_SECS }));
+        for key in ["a", "a#L", "a#before"] {
+            let left = h.points(key);
+            assert_eq!(left[0], whole[0], "{key}");
+            assert!(left.len() < whole.len() / 2);
+            // Every level is still where it was, with nothing cut out of the line.
+            assert_eq!(left.iter().filter(|p| p.starts()).count(), 1);
+            for p in &whole {
+                let i = left.partition_point(|q| q.t <= p.t);
+                assert_eq!(left[i - 1].level, p.level, "{key} {}", p.t);
+            }
+            assert_eq!(curve(left), curve(&whole));
+        }
+        let first = h.points("b")[0].t;
+        assert!(now - first <= KEEP_SECS + 600, "the others keep 30 days");
+        // Nothing more goes, and a join does not take the thinned stretch for gaps.
+        assert!(!h.prune(now, |key| if key == "a" { 365 * day } else { KEEP_SECS }));
+        h.merge_series("b", "a", GAP);
+        assert_eq!(h.points("a").iter().filter(|p| p.starts()).count(), 1);
+        // Back to 30 days: only those stay.
+        assert!(h.prune(now, |_| KEEP_SECS));
+        assert!(now - h.points("a")[0].t <= KEEP_SECS + 600);
     }
 
     #[test]

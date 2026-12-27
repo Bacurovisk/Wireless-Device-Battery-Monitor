@@ -36,3 +36,7 @@ Load = 使用率
 Temperature = 温度
 New values every = 値の更新間隔
 Disks to show = 表示するディスク
+Smaller, grey °C sign = °C 記号を小さく灰色にする
+Network speed in = ネットワーク速度の単位
+Bytes (MB/s) = バイト (MB/s)
+Bits (Mb/s) = ビット (Mb/s)

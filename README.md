@@ -23,7 +23,7 @@ No more dead mouse in the middle of a game.
 - **On the taskbar.** Every device gets its own small widget: a percentage, a ring or a bar. Drag it anywhere, on any monitor.
 - **Time left.** Point at a device to see how long it will last, its last 12 hours and a forecast of the next 12.
 - **Alerts.** A warning level for each device, with a notification, a sound or an evening reminder to charge.
-- **History.** 30 days of charts, charging sessions and statistics.
+- **History.** 30 days of charts, charging sessions and statistics; up to 5 years for a device you choose it for.
 - **Device settings.** DPI, polling rate and sleep for many mice, noise cancelling on Sony headphones, tests for buttons and sticks.
 - **Your look.** 28 themes, 23 languages, your own icons.
 

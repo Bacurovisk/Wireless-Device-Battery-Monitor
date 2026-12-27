@@ -984,6 +984,12 @@ fn poll_device(ctx: &mut PollContext, pid: u16, shorts: &[HidColl], longs: &[Hid
             if s.kind == DeviceKind::Other {
                 s.kind = guess_kind(&s.name);
             }
+            if bluetooth {
+                s.via = "Bluetooth".into();
+            } else if wired && matches!(s.kind, DeviceKind::Mouse | DeviceKind::Keyboard) {
+                // A headset answers here through its own receiver too.
+                s.via = "USB cable".into();
+            }
             // A successful profile probe already read the DPI and the real stage tokens.
             if s.kind == DeviceKind::Mouse && s.mouse.is_none() && crate::drivers::razer::dpi_shown() {
                 s.dpi = read_dpi(&h, idx, shorts.first(), longs.first(), &s.key);

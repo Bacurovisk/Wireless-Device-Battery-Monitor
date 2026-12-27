@@ -36,3 +36,7 @@ Load = โหลด
 Temperature = อุณหภูมิ
 New values every = ค่าใหม่ทุก
 Disks to show = ดิสก์ที่จะแสดง
+Smaller, grey °C sign = เครื่องหมาย °C เล็กลงและเป็นสีเทา
+Network speed in = หน่วยความเร็วเครือข่าย
+Bytes (MB/s) = ไบต์ (MB/s)
+Bits (Mb/s) = บิต (Mb/s)

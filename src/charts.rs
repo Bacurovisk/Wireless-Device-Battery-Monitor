@@ -38,7 +38,7 @@ fn ticks(from: u64, to: u64) -> Vec<(u64, String)> {
         .map(|i| {
             let t = from + i * step * HOUR;
             let l = local(t);
-            (t, if hours <= 24 { format!("{:02}:{:02}", l.hour, l.minute) } else { fmt_day(t) })
+            (t, if hours <= 24 { format!("{:02}:{:02}", l.hour, l.minute) } else { fmt_day(t, to) })
         })
         .collect();
     out.push((to, tr("Now")));
@@ -80,14 +80,19 @@ pub(super) fn turns(stretch: &[Point]) -> Vec<Point> {
     out
 }
 
+/// Charging that stops (or starts) for less than this and then goes on as before is no change.
+const BLIP_SECS: u64 = 300;
+
 /// A measured stretch in its parts on battery and on power; each part ends with the reading the
 /// next one starts with.
-fn runs(stretch: &[Point]) -> Vec<(bool, Vec<Point>)> {
+pub(super) fn runs(stretch: &[Point]) -> Vec<(bool, Vec<Point>)> {
     let mut out: Vec<(bool, Vec<Point>)> = Vec::new();
-    for p in stretch {
+    for (i, p) in stretch.iter().enumerate() {
         if let Some((charging, points)) = out.last_mut() {
             points.push(*p);
-            if *charging == p.charging() {
+            // A headset that says for a moment that it is not charging does not cut its line up.
+            let back = || stretch[i..].iter().find(|q| q.charging() != p.charging()).is_some_and(|q| q.t - p.t < BLIP_SECS);
+            if *charging == p.charging() || back() {
                 continue;
             }
         }
@@ -201,7 +206,7 @@ impl Dash {
         self.hits.add(plot, ID_CHART + self.charts.len() as u32 - 1);
         // Drawn in from the left while `reveal` runs.
         let drawn_to = plot.left as f32 + w as f32 * gui::ease_out(self.reveal.value());
-        let width = (look.line * s).max(1.2);
+        let width = (look.line * s).max(if look.line < 1.0 { 0.8 } else { 1.2 });
         let aside = if look.spotlight.is_some() { 0.27 } else { 1.0 };
         let level_y = |level: f64| plot.bottom as f32 - h as f32 * level as f32 / 100.0;
         for (from, to) in history::unread(self.series_of(look.which), look.from, look.to) {
@@ -225,7 +230,7 @@ impl Dash {
         if let Some(last) = stretches.last().and_then(|stretch| stretch.last()).filter(|last| x(last.t) <= drawn_to) {
             let c = if look.power && last.charging() { t.blue } else { t.accent };
             let (cx, cy) = (x(last.t), y(last.level));
-            if look.power {
+            if look.ends || look.line < 1.0 {
                 b.circle(cx, cy, 2.5 * s, c, aside);
             } else {
                 b.circle(cx, cy, 6.5 * s, c, 0.24);
@@ -336,12 +341,15 @@ mod tests {
     #[test]
     fn charging_and_use_are_separate_lines_that_meet() {
         let p = |t, level, flags| Point { t, level, flags };
-        let stretch = [p(0, 50, START), p(10, 49, 0), p(20, 49, CHARGING), p(30, 70, CHARGING), p(40, 70, 0), p(50, 69, 0)];
+        let stretch = [p(0, 50, START), p(1000, 49, 0), p(2000, 49, CHARGING), p(3000, 70, CHARGING), p(4000, 70, 0), p(5000, 69, 0)];
         let parts = runs(&stretch);
         assert_eq!(parts.iter().map(|(charging, points)| (*charging, points.len())).collect::<Vec<_>>(), [(false, 3), (true, 3), (false, 2)]);
         assert!(parts.windows(2).all(|w| w[0].1.last().map(|p| p.t) == w[1].1.first().map(|p| p.t)), "each ends where the next begins");
         assert_eq!(runs(&stretch[..1]).len(), 1);
         assert!(runs(&[]).is_empty());
+        // Plugged in, 20 s without charging, then on: one line. The last change counts at once.
+        let stretch = [p(0, 2, START), p(1000, 2, CHARGING), p(1400, 16, CHARGING), p(1420, 16, 0), p(1440, 27, CHARGING), p(2000, 40, CHARGING), p(2010, 40, 0), p(2020, 40, 0)];
+        assert_eq!(runs(&stretch).iter().map(|(charging, points)| (*charging, points.len())).collect::<Vec<_>>(), [(false, 2), (true, 6), (false, 2)]);
     }
 
     #[test]

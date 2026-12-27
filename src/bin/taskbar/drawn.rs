@@ -4,7 +4,7 @@
 use super::*;
 use batteryhub::addons::{self, draw::Ask, widget::base};
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicIsize, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard};
 use windows::Data::Json::JsonObject;
 use windows::Win32::System::Memory::{FILE_MAP_ALL_ACCESS, MEMORY_MAPPED_VIEW_ADDRESS, MapViewOfFile};
@@ -321,6 +321,8 @@ pub(super) struct Reading {
     pub label: String,
     pub fill: Option<i32>,
     pub hot: bool,
+    /// The "°C" or "°F" of its text is smaller and grey.
+    pub small_unit: bool,
     pub ring: Option<Box<Reading>>,
 }
 
@@ -337,6 +339,21 @@ static SAID: AtomicU64 = AtomicU64::new(0);
 static OWN: Mutex<Vec<Own>> = Mutex::new(Vec::new());
 /// Add-ons whose widgets are to be drawn again, whenever they were due.
 static STALE: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+
+/// Whether the values of the add-ons are shown, as the programs that draw their widgets were told
+/// last: what is in their pictures only they can leave out.
+static VALUES: AtomicBool = AtomicBool::new(true);
+
+pub(super) fn tell_values(shown: bool) {
+    if VALUES.swap(shown, Ordering::Relaxed) != shown {
+        let ids: Vec<_> = lock(&REMOTES).iter().map(|r| r.id).collect();
+        ids.into_iter().for_each(say_values);
+    }
+}
+
+pub(super) fn say_values(id: &str) {
+    addon_host::send_to(id, &format!("values {}", VALUES.load(Ordering::Relaxed) as u8));
+}
 
 /// The add-on ended: its widgets go.
 pub(super) fn gone(id: &str) {
@@ -439,7 +456,7 @@ fn reading_in(o: &JsonObject, text: &dyn Fn(&JsonObject, &str) -> String) -> Rea
     let flag = |k: &str, unsaid: bool| o.GetNamedBoolean(&HSTRING::from(k)).unwrap_or(unsaid);
     let room = o.GetNamedArray(&HSTRING::from("room")).ok().map(|a| (0..a.Size().unwrap_or(0).min(8)).filter_map(|i| a.GetStringAt(i).ok()).map(|t| t.to_string().chars().take(40).collect()).collect());
     let ring = o.GetNamedObject(&HSTRING::from("ring")).ok().map(|r| Box::new(Reading { fill: r.GetNamedNumber(&HSTRING::from("fill")).ok().map(|v| v.round().clamp(0.0, 100.0) as i32), label: text(&r, "label"), hot: r.GetNamedBoolean(&HSTRING::from("hot")).unwrap_or(false), ..Default::default() }));
-    Reading { percent: number("percent"), text: text(o, "text"), room: room.unwrap_or_default(), label: text(o, "label"), fill: number("fill"), hot: flag("hot", false), ring }
+    Reading { percent: number("percent"), text: text(o, "text"), room: room.unwrap_or_default(), label: text(o, "label"), fill: number("fill"), hot: flag("hot", false), small_unit: flag("small_unit", false), ring }
 }
 
 /// What the add-on says of the reading BatteryHub calls `key`.
