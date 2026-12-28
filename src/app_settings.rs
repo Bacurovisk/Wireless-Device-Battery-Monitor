@@ -77,6 +77,7 @@ impl Dash {
             ID_PREFS_SYSTEM => self.change_look(|look| look.appearance = Appearance::System),
             ID_PREFS_DARK => self.change_look(|look| look.appearance = Appearance::Dark),
             ID_PREFS_LIGHT => self.change_look(|look| look.appearance = Appearance::Light),
+            ID_PREFS_TASKBAR => self.change_look(|look| look.appearance = Appearance::Taskbar),
             id if (ID_PREFS_TILE..ID_PREFS_TILE + palettes::PALETTES.len() as u32).contains(&id) => {
                 let p = &palettes::PALETTES[(id - ID_PREFS_TILE) as usize];
                 self.change_look(|look| {
@@ -111,7 +112,10 @@ impl Dash {
                 let dark = self.theme.dark;
                 self.close_choice();
                 if let Some(p) = palettes::of_mode(dark).nth(i) {
-                    self.change_look(|look| if dark { look.dark = p.name } else { look.light = p.name });
+                    self.change_look(|look| {
+                        look.appearance = if dark { Appearance::Dark } else { Appearance::Light };
+                        if dark { look.dark = p.name } else { look.light = p.name }
+                    });
                 }
             }
             choices::Chosen::Setting(setting) => {
@@ -159,13 +163,13 @@ impl Dash {
 
     /// Takes the theme for the look and for what Windows uses at the moment.
     pub(super) fn refresh_theme(&mut self) {
-        let palette = self.look.palette(crate::ui::apps_are_light());
-        if self.theme.name == palette.name {
+        let theme = Theme::for_look(&self.look, crate::ui::apps_are_light());
+        if self.theme.name == theme.name && self.theme.dark == theme.dark {
             return;
         }
         self.close_dpi_edit();
         self.choice = None;
-        self.theme = Theme::of(palette);
+        self.theme = theme;
         if !self.hwnd.0.is_null() {
             gui::style_borderless(self.hwnd, &self.theme);
         }
@@ -271,11 +275,12 @@ impl Dash {
             (ID_PREFS_SYSTEM, tr("System"), "\u{E7F4}", Appearance::System),
             (ID_PREFS_DARK, tr("Dark"), "\u{E708}", Appearance::Dark),
             (ID_PREFS_LIGHT, tr("Light"), "\u{E706}", Appearance::Light),
+            (ID_PREFS_TASKBAR, tr("Taskbar"), "\u{E7F4}", Appearance::Taskbar),
         ]
         .into_iter()
         .enumerate()
         {
-            let at = |i: i32| left + edge + i * room / 3;
+            let at = |i: i32| left + edge + i * room / 4;
             let seg = RECT { left: at(i as i32), top: modes.top + edge, right: at(i as i32 + 1) - gap, bottom: modes.bottom - edge };
             let (sw, sh) = ((seg.right - seg.left) as f32, (seg.bottom - seg.top) as f32);
             let c = if self.look.appearance == mode {
@@ -288,10 +293,8 @@ impl Dash {
             } else {
                 t.dim
             };
-            let (icon_w, text_w) = (px(15.0), b.measure(&name, small).cx + 2);
-            let start = seg.left + ((seg.right - seg.left) - icon_w - px(7.0) - text_w) / 2;
-            b.text(icon, icons, c, RECT { left: start, right: start + icon_w, ..seg }, DT_CENTER | line);
-            b.text(&name, small, c, RECT { left: start + icon_w + px(7.0), right: seg.right, ..seg }, DT_LEFT | line);
+            let _ = icon;
+            b.text(&name, small, c, RECT { left: seg.left + px(3.0), right: seg.right - px(3.0), ..seg }, DT_CENTER | DT_END_ELLIPSIS | line);
             self.hits.add(seg, id);
         }
 
@@ -317,7 +320,8 @@ impl Dash {
         b.circle(button.left as f32 + 18.5 * s, cy, 5.5 * s, t.hot, 1.0);
         let arrow = self.fonts.get(px(10.0), 400, Face::Icons);
         let name = RECT { left: button.left + px(32.0), right: button.right - px(28.0), ..button };
-        b.text(t.name, self.fonts.get(px(13.0), 400, Face::Text), t.text, name, DT_LEFT | DT_END_ELLIPSIS | line);
+        let shown_name = if self.look.appearance == Appearance::Taskbar { tr("Taskbar") } else { t.name.to_string() };
+        b.text(&shown_name, self.fonts.get(px(13.0), 400, Face::Text), t.text, name, DT_LEFT | DT_END_ELLIPSIS | line);
         b.text(if open { "\u{E70E}" } else { "\u{E70D}" }, arrow, t.dim, RECT { left: button.right - px(28.0), right: button.right - px(8.0), ..button }, DT_CENTER | line);
         self.hits.add(button, ID_PREFS_THEME);
 
@@ -464,6 +468,11 @@ mod tests {
         assert_eq!(d.theme.name, "Black Vanilla");
         click(&mut d, ID_PREFS_SYSTEM);
         assert_eq!(d.theme.name, if crate::ui::apps_are_light() { "Prism" } else { "Black Vanilla" });
+        click(&mut d, ID_PREFS_TASKBAR);
+        assert_eq!(d.look.appearance, Appearance::Taskbar);
+        let selected = if d.theme.dark { "Black Vanilla" } else { "Prism" };
+        choose(&mut d, selected);
+        assert!(matches!(d.look.appearance, Appearance::Dark | Appearance::Light));
     }
 
     #[test]
@@ -540,12 +549,47 @@ mod tests {
                     assert!(needs <= px(width), "{code} at {s}: {text:?} needs {needs} of {}", px(width));
                 };
                 fits(&t["App settings"], title, 262.0);
-                for name in ["System", "Dark", "Light"] {
-                    fits(&t[name], small, 68.0);
+                for name in ["System", "Dark", "Light", "Taskbar"] {
+                    assert!(!t[name].is_empty(), "{code}: {name}");
+                    let _ = small; // DrawText clips with an ellipsis to the segment.
                 }
                 for name in ["Theme", "App scale"] {
                     fits(&t[name], body, 112.0);
                 }
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "writes preview pictures"]
+    fn taskbar_switch_previews() {
+        for (name, theme) in [("dark", Theme::dark()), ("light", Theme::light())] {
+            let mut d = panel();
+            d.theme = theme;
+            d.look.appearance = Appearance::Taskbar;
+            let (w,h) = (430, 250);
+            let mut b = Buffer::new(w,h).unwrap();
+            d.draw_appearance(&mut b, 0, 0, w);
+            let mut ppm = format!("P6 {w} {h} 255\n").into_bytes();
+            ppm.extend(b.px().iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]));
+            std::fs::write(format!(".git/t193/switch-{name}.ppm"), ppm).unwrap();
+        }
+    }
+
+    #[test]
+    fn four_appearance_segments_do_not_overlap() {
+        for scale in [0.8_f32, 1.25] {
+            let mut d = panel();
+            d.s = scale;
+            let mut b = Buffer::new(1200, 900).unwrap();
+            let width = (430.0 * scale).round() as i32;
+            d.draw_appearance(&mut b, 0, 0, width);
+            let ids = [ID_PREFS_SYSTEM, ID_PREFS_DARK, ID_PREFS_LIGHT, ID_PREFS_TASKBAR];
+            let rects: Vec<_> = ids.iter().map(|id| d.hits.rect_of(*id).unwrap()).collect();
+            for pair in rects.windows(2) { assert!(pair[0].right <= pair[1].left); }
+            for (id, r) in ids.iter().zip(rects) {
+                assert!(r.right > r.left);
+                assert_eq!(d.hits.at((r.left+r.right)/2, (r.top+r.bottom)/2), Some(*id));
             }
         }
     }

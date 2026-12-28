@@ -408,7 +408,11 @@ impl App {
     pub(super) fn card_look(&self, d: &DeviceStatus) -> CardLook {
         let theme = self.card_theme.unwrap_or_else(Theme::onyx);
         let i = self.order.iter().position(|k| *k == d.key).unwrap_or(0);
-        CardLook::new(theme.for_device(i), self.grey_card, self.level_colors)
+        let mut look = CardLook::new(theme.for_device(i), self.grey_card, self.level_colors);
+        if !self.grey_card {
+            if let Some((bg, border)) = self.card_taskbar_colors { look.bg = bg; look.border = border; }
+        }
+        look
     }
 
     /// The content of the card for one device or sensor, the noise control included (the window
@@ -1198,6 +1202,50 @@ mod tests {
             let widest = labels.iter().map(|l| line(l, f.card_small, false).m.w).max().unwrap();
             assert!(widest < px(70.0));
         }
+    }
+
+    #[test]
+    #[ignore = "writes preview pictures"]
+    fn taskbar_card_previews() {
+        std::fs::create_dir_all("target/previews").unwrap();
+        for (name, t, pixel) in [("dark", Theme::dark(), 0x283c50), ("light", Theme::light(), 0xd0c0b0)] {
+            let mut a = sample_app(t, 1.0, false);
+            a.card_taskbar_colors = Some(taskbar_card_colors(&[pixel], !t.dark));
+            let d = mouse(60);
+            let r = a.render_card(&d, batteryhub::history::now_secs(), None);
+            let mut sheet = Sheet { cards: Vec::new(), backdrop: rgb(120,120,120) };
+            sheet.add(&r, &a.card_look(&d), 1.0);
+            sheet.save(&format!("taskbar-{name}"), 1);
+            std::fs::copy(format!("target/previews/card-taskbar-{name}.png"), format!(".git/t193/card-{name}.png")).unwrap();
+        }
+    }
+
+    #[test]
+    fn taskbar_card_uses_sampled_colours_unless_grey_wins() {
+        let mut a = sample_app(Theme::dark(), 1.0, false);
+        let d = mouse(60);
+        let colors = taskbar_card_colors(&[0x283c50], false);
+        a.card_taskbar_colors = Some(colors);
+        let look = a.card_look(&d);
+        assert_eq!((look.bg, look.border), colors);
+        let key = look.key();
+        a.card_taskbar_colors = Some(taskbar_card_colors(&[0x202020], false));
+        assert_ne!(key, a.card_look(&d).key());
+        a.grey_card = true;
+        assert_eq!((a.card_look(&d).bg, a.card_look(&d).border), (rgb(44,44,44), rgb(70,70,70)));
+    }
+
+    #[test]
+    fn taskbar_tones_and_fallbacks() {
+        assert_eq!(taskbar_tone(&[0xd0c0b0], true), Some(rgb(208,192,176)));
+        assert_eq!(taskbar_tone(&[0x283c50], false), Some(rgb(40,60,80)));
+        assert_eq!(taskbar_tone(&[0xd0c0b0], false), None);
+        assert_eq!(taskbar_tone(&[0x283c50], true), None);
+        assert_eq!(taskbar_tone(&[], true), None);
+        assert_eq!(taskbar_tone(&[0], false), None);
+        assert_eq!(taskbar_card_colors(&[], true), (rgb(249,249,249), rgb(214,214,214)));
+        assert_eq!(taskbar_card_colors(&[], false), (rgb(44,44,44), rgb(70,70,70)));
+        assert_eq!(taskbar_card_colors(&[0x283c50], false), (rgb(40,60,80), mix_color(rgb(40,60,80), rgb(255,255,255), 0.14)));
     }
 
     /// A PNG without compression (stored deflate blocks): enough for previews, no dependency.

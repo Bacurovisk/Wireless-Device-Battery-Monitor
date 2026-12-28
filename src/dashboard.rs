@@ -367,6 +367,7 @@ const ID_PREFS_DARK: u32 = 11_004;
 const ID_PREFS_LIGHT: u32 = 11_005;
 const ID_PREFS_THEME: u32 = 11_006;
 const ID_PREFS_SCALE: u32 = 11_007;
+const ID_PREFS_TASKBAR: u32 = 11_008;
 /// + the theme's place in `palettes::PALETTES`
 const ID_PREFS_TILE: u32 = 11_150;
 /// Question marks that explain a setting while they are pointed at.
@@ -3851,7 +3852,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             WM_CTLCOLOREDIT => {
                 // EDIT may request its colors synchronously while a dashboard update is borrowed.
                 // Use the panel palette even then, rather than the system's white edit background.
-                let theme = with(|d| d.theme).unwrap_or_else(|| Theme::of(crate::settings::dashboard_look(SETTINGS_KEY).palette(crate::ui::apps_are_light())));
+                let theme = with(|d| d.theme).unwrap_or_else(|| Theme::for_look(&crate::settings::dashboard_look(SETTINGS_KEY), crate::ui::apps_are_light()));
                 let hdc = HDC(wp.0 as *mut _);
                 SetTextColor(hdc, theme.text);
                 SetBkColor(hdc, theme.deep);
@@ -4446,7 +4447,7 @@ pub fn run_standalone(args: &[String]) {
         };
         set_key_prop(hwnd, &status.key);
         let _ = DeleteMenu(GetSystemMenu(hwnd, false), SC_MAXIMIZE, MF_BYCOMMAND);
-        let theme = Theme::of(look.palette(crate::ui::apps_are_light()));
+        let theme = Theme::for_look(&look, crate::ui::apps_are_light());
         gui::style_borderless(hwnd, &theme);
         crate::ui::window_icons(hwnd);
         let s = ui_scale(GetDpiForWindow(hwnd), look.scale);

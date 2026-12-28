@@ -154,7 +154,7 @@ Left click does nothing (on purpose: the strip stays out of the way). **Right cl
 | *Help* ▸ | Also *Go to the GitHub page*, *Join the Discord server*, *BatteryHub is free and will stay free* (opens the page for a voluntary tip), and the latest five releases: each opens its release notes on GitHub |
 | *Exit* | Closes BatteryHub |
 
-The hover card and the menu follow the taskbar theme (dark or light); the *Request support* window follows the Windows app theme.
+In Appearance, **System**, **Dark** and **Light** choose the window theme. **Taskbar** makes hover cards match the taskbar colour and uses neutral window colours matching the Windows app setting. Grey hover card still takes priority.
 
 **When a device comes or goes** (with *Refresh when a device connects or disconnects* on):
 

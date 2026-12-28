@@ -889,6 +889,7 @@ struct App {
     card_dpi_hover: Option<usize>,
     /// The dashboard's theme, read whenever a card opens: the cards wear it.
     card_theme: Option<batteryhub::gui::Theme>,
+    card_taskbar_colors: Option<(COLORREF, COLORREF)>,
     /// Off (only in tests that want a still picture), the noise control jumps.
     card_motion: bool,
     /// The noise control on the card of Sony headphones, and its tooltip.
@@ -7680,10 +7681,22 @@ impl App {
         if self.card.0.is_null() {
             return;
         }
-        // The dashboard's theme as it is now: a change shows on the next card.
-        self.card_theme = Some(menu_theme());
-        self.card_motion = true;
         let opening = !(self.card_anim.visible && self.card_anim.showing && self.card_anim.content.as_ref().is_some_and(|c| c.key == d.key));
+        if opening {
+            let look = settings::dashboard_look(SETTINGS_KEY);
+            if look.appearance == settings::Appearance::Taskbar {
+                let light = ui::taskbar_is_light();
+                self.card_theme = Some(if light { batteryhub::gui::Theme::light() } else { batteryhub::gui::Theme::dark() });
+                self.card_taskbar_colors = Some(taskbar_card_colors(&bar_pixels(self.bar_of(strip)), light));
+            } else {
+                self.card_theme = Some(menu_theme());
+                self.card_taskbar_colors = None;
+            }
+        } else if self.card_taskbar_colors.is_none() {
+            // Preserve the live theme refresh used by the other appearance modes.
+            self.card_theme = Some(menu_theme());
+        }
+        self.card_motion = true;
         self.noise_sync(&d, opening);
         let look = self.card_look(&d);
         self.card_scrim = look.bg;
@@ -11680,16 +11693,77 @@ unsafe fn choose_sound(owner: HWND) -> Option<String> {
     (!path.is_empty()).then_some(path)
 }
 
+fn bar_pixels(bar: HWND) -> Vec<u32> {
+    let mut out = Vec::new();
+    unsafe {
+        let mut r = RECT::default();
+        if GetWindowRect(bar, &mut r).is_err() {
+            return out;
+        }
+        let (bw, bh) = (r.right - r.left, r.bottom - r.top);
+        let (x, y, w, h) = if bh > bw { (r.left + 3, r.top, 1, bh) } else { (r.left, r.top + 3, bw, 1) };
+        if w <= 0 || h <= 0 {
+            return out;
+        }
+        let screen = GetDC(None);
+        let mem = CreateCompatibleDC(Some(screen));
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, biCompression: BI_RGB.0, ..Default::default() },
+            ..Default::default()
+        };
+        let mut bits: *mut c_void = std::ptr::null_mut();
+        if let Ok(bmp) = CreateDIBSection(Some(mem), &bmi, DIB_RGB_COLORS, &mut bits, None, 0) {
+            let old = SelectObject(mem, HGDIOBJ(bmp.0));
+            if BitBlt(mem, 0, 0, w, h, Some(screen), x, y, SRCCOPY).is_ok() {
+                let _ = GdiFlush();
+                out = std::slice::from_raw_parts(bits as *const u32, (w * h) as usize).to_vec();
+            }
+            SelectObject(mem, old);
+            let _ = DeleteObject(HGDIOBJ(bmp.0));
+        }
+        let _ = DeleteDC(mem);
+        ReleaseDC(None, screen);
+    }
+    out
+}
+
+/// The taskbar's colour from a line of its pixels: the median of each channel (icons and widgets
+/// are a minority), only when the theme's text stays readable on it.
+fn taskbar_tone(px: &[u32], light: bool) -> Option<COLORREF> {
+    if px.is_empty() {
+        return None;
+    }
+    let median = |shift: u32| {
+        let mut v: Vec<u8> = px.iter().map(|p| (p >> shift) as u8).collect();
+        v.sort_unstable();
+        v[v.len() / 2]
+    };
+    let (r, g, b) = (median(16), median(8), median(0));
+    let luma = (299 * r as u32 + 587 * g as u32 + 114 * b as u32) / 1000;
+    let readable = if light { luma >= 160 } else { luma <= 110 };
+    // Pure black is what a failed or covered read gives.
+    (readable && (r, g, b) != (0, 0, 0)).then(|| rgb(r, g, b))
+}
+
+fn taskbar_card_colors(px: &[u32], light: bool) -> (COLORREF, COLORREF) {
+    match taskbar_tone(px, light) {
+        Some(bg) => (bg, mix_color(bg, if light { rgb(0, 0, 0) } else { rgb(255, 255, 255) }, 0.14)),
+        None if light => (rgb(249, 249, 249), rgb(214, 214, 214)),
+        None => (rgb(44, 44, 44), rgb(70, 70, 70)),
+    }
+}
+
 /// The widget's background: the chosen theme of the taskbar's mode, so its text stays readable.
 fn theme_plate(light: bool) -> COLORREF {
     let look = settings::dashboard_look(SETTINGS_KEY);
+    if look.appearance == settings::Appearance::Taskbar { return if light { rgb(243, 243, 243) } else { rgb(32, 32, 32) }; }
     let p = batteryhub::palettes::find(if light { look.light } else { look.dark }, !light);
     p.map_or(if light { rgb(243, 243, 243) } else { rgb(32, 32, 32) }, |p| batteryhub::gui::colour(p.tile))
 }
 
 /// Read the dashboard theme whenever a menu or card opens.
 fn menu_theme() -> batteryhub::gui::Theme {
-    batteryhub::gui::Theme::of(settings::dashboard_look(SETTINGS_KEY).palette(ui::apps_are_light()))
+    batteryhub::gui::Theme::for_look(&settings::dashboard_look(SETTINGS_KEY), ui::apps_are_light())
 }
 
 /// A menu floats over other windows: at the theme's window background a dark one is too dark.

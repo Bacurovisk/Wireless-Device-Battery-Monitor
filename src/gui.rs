@@ -54,6 +54,14 @@ pub struct Theme {
 }
 
 impl Theme {
+    pub fn for_look(look: &crate::settings::DashboardLook, apps_are_light: bool) -> Self {
+        if look.appearance == crate::settings::Appearance::Taskbar {
+            if apps_are_light { Self::light() } else { Self::dark() }
+        } else {
+            Self::of(look.palette(apps_are_light))
+        }
+    }
+
     pub fn current() -> Self {
         if crate::ui::apps_are_light() { Self::light() } else { Self::dark() }
     }

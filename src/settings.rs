@@ -47,6 +47,7 @@ pub enum Appearance {
     System,
     Dark,
     Light,
+    Taskbar,
 }
 
 /// How the dashboard looks: the user's choices under `Dashboard`, the same for every device.
@@ -74,7 +75,7 @@ impl DashboardLook {
     /// Shown in dark colours, when Windows shows apps in light ones (or not).
     pub fn is_dark(&self, apps_are_light: bool) -> bool {
         match self.appearance {
-            Appearance::System => !apps_are_light,
+            Appearance::System | Appearance::Taskbar => !apps_are_light,
             Appearance::Dark => true,
             Appearance::Light => false,
         }
@@ -98,6 +99,7 @@ pub fn dashboard_look(settings_key: &str) -> DashboardLook {
         appearance: match util::reg_get_string(&key, "Appearance").as_deref() {
             Some("Dark") => Appearance::Dark,
             Some("Light") => Appearance::Light,
+            Some("Taskbar") => Appearance::Taskbar,
             _ => Appearance::System,
         },
         dark: theme("DarkTheme", true).unwrap_or(first.dark),
@@ -111,6 +113,7 @@ pub fn set_dashboard_look(settings_key: &str, look: &DashboardLook) -> bool {
         Appearance::System => "System",
         Appearance::Dark => "Dark",
         Appearance::Light => "Light",
+        Appearance::Taskbar => "Taskbar",
     };
     inst::create(HKCU, &sub(settings_key, DASHBOARD)).is_some_and(|k| {
         k.set_string("Appearance", appearance)
@@ -2741,6 +2744,13 @@ mod tests {
         assert_eq!(look.palette(false).name, "Prism");
         look.appearance = Appearance::System;
         assert_eq!((look.palette(true).name, look.palette(false).name), ("Prism", "Black Vanilla"), "follows Windows");
+        look.appearance = Appearance::Taskbar;
+        assert!(set_dashboard_look(&key, &look));
+        assert_eq!(dashboard_look(&key), look);
+        assert!(!look.is_dark(true) && look.is_dark(false));
+        let light = crate::gui::Theme::for_look(&look, true);
+        let dark = crate::gui::Theme::for_look(&look, false);
+        assert!(!light.dark && dark.dark && light.name.is_empty() && dark.name.is_empty());
         // Values from elsewhere never break it: a theme of the other mode, a scale off the grid.
         let k = inst::create(HKCU, &sub(&key, DASHBOARD)).unwrap();
         assert!(k.set_string("DarkTheme", "Pearl") && k.set_string("LightTheme", "?") && k.set_string("Appearance", "") && k.set_dword("Scale", 87));
