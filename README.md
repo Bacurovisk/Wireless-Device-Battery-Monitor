@@ -10,8 +10,12 @@ No more dead mouse in the middle of a game.
 [![Download](https://img.shields.io/github/v/release/ferloom/Wireless-Device-Battery-Monitor?style=for-the-badge&label=Download&labelColor=191C1F&color=2EA043)](../../releases/latest)
 [![Website](https://img.shields.io/badge/Website-191C1F?style=for-the-badge)](https://batteryhub.dev)
 [![Discord](https://img.shields.io/badge/Discord-191C1F?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/aVp2E7a9tb)
+[![AlternativeTo: Rate & Review](https://img.shields.io/badge/AlternativeTo-Rate_%26_Review-0289D6?style=for-the-badge&logo=alternativeto&logoColor=white&labelColor=191C1F)](https://alternativeto.net/software/batteryhub/about/)
 
 <sub>Windows 10 and 11 · free, open source · no telemetry, accounts or ads</sub>
+
+<a href="https://trendshift.io/repositories/375846"><img src="https://trendshift.io/api/badge/trendshift/repositories/375846/daily?language=Rust&amp;theme=dark" width="250" height="55" alt="Trendshift: #9 Rust repository of the day"></a><br>
+<sub>Trendshift, Rust: <a href="https://trendshift.io/repositories/375846">#9 of the day</a> on 1 December 2026 · <a href="https://trendshift.io/weekly/2026/49?language=Rust">#22 of the week</a> in week 49 of 2026</sub>
 
 <a href="https://youtu.be/PNVMvNpPEqY"><img src="res/video.jpg" width="820" alt="A mouse at 3%, never again: the levels of a mouse, a headset, a keyboard, a controller and earbuds on the taskbar"></a><br>
 <sub><a href="https://youtu.be/PNVMvNpPEqY">▶ Watch the video</a></sub>
@@ -98,6 +102,8 @@ BatteryHub has no telemetry, accounts or ads. Battery levels, history and settin
 ## Support the project
 
 BatteryHub is made in our spare time. A tip is always voluntary, and it lets ferloom spend more time on new devices and updates. Reporting a device or telling a friend helps just as much.
+
+If you use BatteryHub, an honest review or a like on [AlternativeTo](https://alternativeto.net/software/batteryhub/about/) helps other people find it.
 
 [![Donate](https://img.shields.io/badge/Donate-191C1F?style=for-the-badge)](https://ferloom.lol/donate)
 [![Ko-fi](https://img.shields.io/badge/Ko--fi-191C1F?style=for-the-badge&logo=kofi&logoColor=FF5E5B)](https://ko-fi.com/ferloom)
