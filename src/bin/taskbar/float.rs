@@ -1636,6 +1636,7 @@ fn hover_part(hwnd: HWND, pt: POINT) {
             let _ = unsafe { GetWindowRect(hwnd, &mut win) };
             let x = at.x - win.left;
             a.tip_for = None; // the taskbar's widget opens its card again when the mouse comes back
+            a.tip_on = hwnd;
             a.show_card_of(d, hwnd, x + r.left, x + r.right);
         }
         _ => a.hide_card(),
@@ -1654,8 +1655,17 @@ pub(super) fn has_card(window: HWND) -> bool {
 
 fn unhover() {
     addon_host::wheel_target(String::new());
-    if HOVERED.take().is_some() {
-        with_app(|a| a.hide_card());
+    if HOVERED.with_borrow(|h| h.is_some()) {
+        with_app(|a| {
+            let interactive = a.card_anim.content.as_ref().is_some_and(|c| drawn::card_slot(&c.key).is_some() && !c.dpi_hits.is_empty());
+            if interactive {
+                a.card_away = Some(Instant::now());
+                unsafe { SetTimer(Some(a.main), TIMER_AWAY, 50, None); }
+            } else {
+                HOVERED.set(None);
+                a.hide_card();
+            }
+        });
     }
 }
 
@@ -1680,15 +1690,21 @@ fn device_under(h: isize, pt: POINT) -> Option<String> {
     let part = floats(|l| {
         let f = l.iter().find(|f| f.hwnd == h)?;
         let here = POINT { x: pt.x - f.at.x, y: pt.y - f.at.y };
-        f.parts.iter().find(|p| unsafe { PtInRect(&p.1, here) }.as_bool()).map(|p| p.0.clone())
+        f.parts.iter().find(|p| unsafe { PtInRect(&p.1, here) }.as_bool()).map(|p| (p.0.clone(), here.x - p.1.left))
     });
-    match part.as_deref() {
+    let (key, x) = part?;
+    if let Some(strip) = with_app(|a| strip_of(a, &key)).flatten() {
+        let hit = with_app(|a| a.view(strip).and_then(|v| v.hits.iter().find(|r| x >= r.0 && x < r.1).and_then(|r| a.strip_device(strip, r.2)))).flatten();
+        if let Some(d) = hit { return (addon_host::is_device_key(&d.key) || drawn::reading(&d.key).is_some()).then_some(d.key); }
+    }
+    match Some(key.as_str()) {
         Some("devices") => with_app(|a| match a.visible().as_slice() {
             [d] if addon_host::is_device_key(&d.key) => Some(d.key.clone()),
             _ => None,
         })
         .flatten(),
-        Some(key) => key.strip_prefix("dev:").filter(|k| addon_host::is_device_key(k)).map(str::to_owned),
+        Some(key) => with_app(|a| status_of(a, key).map(|d| d.key)).flatten()
+            .filter(|k| addon_host::is_device_key(k) || drawn::reading(k).is_some()),
         None => None,
     }
 }

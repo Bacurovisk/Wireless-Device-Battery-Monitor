@@ -340,6 +340,7 @@ pub(super) struct Row {
 pub(super) struct Reading {
     pub percent: Option<i32>,
     pub text: String,
+    pub click: String,
     pub room: Vec<String>,
     pub label: String,
     pub fill: Option<i32>,
@@ -479,7 +480,18 @@ fn reading_in(o: &JsonObject, text: &dyn Fn(&JsonObject, &str) -> String) -> Rea
     let flag = |k: &str, unsaid: bool| o.GetNamedBoolean(&HSTRING::from(k)).unwrap_or(unsaid);
     let room = o.GetNamedArray(&HSTRING::from("room")).ok().map(|a| (0..a.Size().unwrap_or(0).min(8)).filter_map(|i| a.GetStringAt(i).ok()).map(|t| t.to_string().chars().take(40).collect()).collect());
     let ring = o.GetNamedObject(&HSTRING::from("ring")).ok().map(|r| Box::new(Reading { fill: r.GetNamedNumber(&HSTRING::from("fill")).ok().map(|v| v.round().clamp(0.0, 100.0) as i32), label: text(&r, "label"), hot: r.GetNamedBoolean(&HSTRING::from("hot")).unwrap_or(false), ..Default::default() }));
-    Reading { percent: number("percent"), text: text(o, "text"), room: room.unwrap_or_default(), label: text(o, "label"), fill: number("fill"), hot: flag("hot", false), small_unit: flag("small_unit", false), ring }
+    Reading { percent: number("percent"), text: text(o, "text"), click: text(o, "click").chars().take(24).collect(), room: room.unwrap_or_default(), label: text(o, "label"), fill: number("fill"), hot: flag("hot", false), small_unit: flag("small_unit", false), ring }
+}
+
+#[test]
+fn reading_parses_click_with_text_device_limit() {
+    let o = JsonObject::Parse(&HSTRING::from(r#"{"text":"42","click":"abcdefghijklmnopqrstuvwxyz"}"#)).unwrap();
+    let text = |o: &JsonObject, k: &str| o.GetNamedString(&HSTRING::from(k)).map(|v| v.to_string().chars().take(40).collect()).unwrap_or_default();
+    let r = reading_in(&o, &text);
+    assert_eq!(r.text, "42");
+    assert_eq!(r.click, "abcdefghijklmnopqrstuvwx");
+    let empty = JsonObject::Parse(&HSTRING::from("{}")).unwrap();
+    assert!(reading_in(&empty, &text).click.is_empty());
 }
 
 /// What the add-on says of the reading BatteryHub calls `key`.
@@ -489,6 +501,11 @@ pub(super) fn reading(key: &str) -> Option<Reading> {
     }
     let slot = lock(&WIDGETS).iter().find(|w| w.reading() == key).map(|w| w.key)?;
     lock(&OWN).iter().flat_map(|o| &o.readings).find(|r| r.0 == slot).map(|r| r.2.clone())
+}
+
+/// The widget key associated with a reading or a drawn widget's card.
+pub(super) fn card_slot(key: &str) -> Option<Slot> {
+    lock(&WIDGETS).iter().find(|w| w.key == key || w.reading() == key).map(|w| w.key)
 }
 
 /// Another number after every line with readings.
@@ -653,15 +670,35 @@ pub(super) fn backed(key: &str) -> bool {
     last(key, CARD, |l| l.backed).unwrap_or(false)
 }
 
+fn area_contains(areas: &[[i32; 4]], x: i32, y: i32) -> bool {
+    areas.iter().any(|a| x >= a[0] && y >= a[1] && x < a[2] && y < a[3])
+}
+
 /// A press at `x`, `y` of the widget (right of the grip's room in its last picture): where the
 /// add-on has something there, it is told. True when it was.
 pub(super) fn press(key: &str, view: u32, (x, y): (i32, i32), w: i32, s: f32) -> bool {
-    let on_it = |l: &Last| l.areas.iter().any(|a| x + l.ask.room >= a[0] && y >= a[1] && x + l.ask.room < a[2] && y < a[3]);
+    let on_it = |l: &Last| area_contains(&l.areas, x + l.ask.room, y);
     let Some(id) = owner(key).filter(|_| last(key, view, on_it) == Some(true)) else { return false };
     if addon_host::too_soon(key) {
         return true;
     }
-    addon_host::send_to(id, &format!("press {} {view} {x} {y} {w} {s}", own_key(id, key)))
+    addon_host::send_to(id, &press_line(id, key, view, x, y, w, s))
+}
+
+fn press_line(id: &str, key: &str, view: u32, x: i32, y: i32, w: i32, s: f32) -> String {
+    format!("press {} {view} {x} {y} {w} {s}", own_key(id, key))
+}
+
+#[test]
+fn hover_areas_and_press_coordinates_at_each_scale() {
+    for (s, n) in [(1.0, 100), (1.5, 150), (2.0, 200)] {
+        let areas = [[n / 10, n / 5, n / 2, n / 2]];
+        assert!(area_contains(&areas, n / 10, n / 5));
+        assert!(!area_contains(&areas, n / 2, n / 5));
+        assert!(!area_contains(&[], 0, 0));
+        assert_eq!(press_line("addon", "addon:widget", HOVER, n / 10, n / 5, n, s),
+            format!("press widget 2 {} {} {n} {s}", n / 10, n / 5));
+    }
 }
 
 /// The key a program knows its widget by: without the `<id>:` BatteryHub put before it.

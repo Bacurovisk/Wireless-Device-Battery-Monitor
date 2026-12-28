@@ -50,17 +50,30 @@ fn a_burst_of_clicks_on_a_widget_counts_once() {
     assert!(!too_soon("b"));
 }
 
+fn dispatch_click(command: &str, offered: bool, too_soon: impl FnOnce() -> bool, send: impl FnOnce(&str)) -> bool {
+    if command.is_empty() || !offered { return false; }
+    if !too_soon() { send(command); }
+    true
+}
+
+#[test]
+fn reading_click_requires_an_offered_nonempty_command() {
+    let mut sent = Vec::new();
+    assert!(dispatch_click("open", true, || false, |s| sent.push(s.to_string())));
+    assert!(!dispatch_click("open", false, || false, |s| sent.push(s.to_string())));
+    assert!(!dispatch_click("", true, || false, |s| sent.push(s.to_string())));
+    assert!(dispatch_click("open", true, || true, |s| sent.push(s.to_string())));
+    assert_eq!(sent, ["open"]);
+}
+
 /// A click on the device: the add-on gets the command it named. True when it named one.
 pub(super) fn device_click(key: &str) -> bool {
-    match device_said(key) {
-        Some(t) if !t.click.is_empty() && addons::widget::manifest(&t.id).is_some_and(|m| m.offers("click")) => {
-            if !too_soon(key) {
-                send_to(&t.id, &t.click);
-            }
-            true
-        }
-        _ => false,
-    }
+    let command = device_said(key).map(|t| (t.id, t.click)).or_else(|| {
+        Some((drawn::owner_of_reading(key)?.to_owned(), drawn::reading(key)?.click))
+    });
+    let Some((id, command)) = command else { return false };
+    dispatch_click(&command, addons::widget::manifest(&id).is_some_and(|m| m.offers("click")),
+        || too_soon(key), |line| { send_to(&id, line); })
 }
 
 /// The add-on whose widget the mouse rests on and that has a wheel in its manifest ("" none).

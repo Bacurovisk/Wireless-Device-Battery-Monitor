@@ -619,6 +619,7 @@ reading. The widgets without one are drawn by the program, as below.
   "ring": {"fill": 55, "label": "CPU", "hot": false}}` has the load behind its icon everywhere, and the temperature as a ring.
 - In the style *Icon only* the icon stands alone, whatever the reading is; it is red when `hot`.
 - `room`: the widest texts there can be, so that the widget does not change its width all the time.
+- `click`: an optional command of up to 24 characters sent to the owning add-on on left click, when its manifest offers `click`. Without it the usual card-on-click setting applies.
 
 A reading that is left out of a line is gone. Say a line only when something changed. The icon and
 the hover card of a reading are drawn by the add-on (below, views 2 to 4).
@@ -668,7 +669,7 @@ premultiplied), at most 1048576 pixels, and answer:
   when nothing moves.
 - `look`: another number when something else is shown; BatteryHub blends the one into the other.
 - `areas`: where a click is for the add-on (left, top, right, bottom). Anywhere else it moves the
-  widget or opens its menu.
+  widget or opens its menu. View 2 hover cards can have areas too: a click sends `press <key> 2 <x> <y> <w> <scale>` in picture pixels, and the card stays open while the pointer is over it.
 - `backed`: the card has a back of its own; without one it lies on BatteryHub's plate.
 
 The user can switch the temperatures and percentages of all add-ons off. What is in your picture only you

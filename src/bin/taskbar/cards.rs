@@ -72,6 +72,17 @@ impl CardLook {
     }
 }
 
+fn addon_area_hits(areas: Vec<[i32; 4]>) -> Vec<DpiHit> {
+    areas.into_iter().map(|[x0, y0, x1, y1]| DpiHit { x0, y0, x1, y1, stage: 0 }).collect()
+}
+
+#[test]
+fn addon_card_retains_picture_areas_and_empty_stays_empty() {
+    assert!(addon_area_hits(vec![]).is_empty());
+    let hits = addon_area_hits(vec![[3, 5, 20, 40]]);
+    assert_eq!((hits[0].x0, hits[0].y0, hits[0].x1, hits[0].y1), (3, 5, 20, 40));
+}
+
 /// A drawn card: its pixels, the DPI segments, the chart the mouse can scrub, and the place of
 /// the noise control (with its parts once it is painted).
 #[derive(Clone)]
@@ -860,7 +871,7 @@ impl App {
         match drawn::hover(d, &colors, look.light(), self.scale()) {
             Some(p) => {
                 let next_secs = (p.next > 0).then(|| (p.next.max(1000) + 999) / 1000);
-                Rendered { w: p.w, h: p.h, px: p.px, dpi_hits: Vec::new(), chart: None, noise: None, noise_hits: None, next_secs }
+                Rendered { w: p.w, h: p.h, px: p.px, dpi_hits: addon_area_hits(p.areas), chart: None, noise: None, noise_hits: None, next_secs }
             }
             None => self.render_addon_card(d),
         }

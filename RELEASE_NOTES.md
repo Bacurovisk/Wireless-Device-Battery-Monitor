@@ -14,6 +14,9 @@ Already installed? Use *Check for updates...* in the right-click menu (v1.1 and 
 
 ## Unreleased
 
+- Add-on hover card buttons and reading clicks now work.
+- Icon-only add-on readings no longer leave an empty text gap.
+
 - Unified taskbar widget menus and position locking; improved menu and hover behaviour over games.
 
 - Add-on wheel shortcuts now work only over their widget.

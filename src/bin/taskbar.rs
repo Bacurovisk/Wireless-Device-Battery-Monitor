@@ -2532,6 +2532,10 @@ fn captioned(icon: &Mask, text: &Mask) -> Mask {
     Mask { w, h, a }
 }
 
+fn reading_value_empty(r: &drawn::Reading) -> bool {
+    r.text.is_empty() && r.room.iter().all(String::is_empty)
+}
+
 /// One line of a reading: behind a drawn arrow where it starts with one, the value right-aligned
 /// in `room` so the strip stays put while the figures change.
 fn reading_row(line: &str, icon_px: i32, text_font: HFONT, light: bool, room: i32) -> Mask {
@@ -4149,9 +4153,20 @@ impl App {
                     pieces.push(piece);
                     continue;
                 }
-                let value = self.steady_level(&d.key, &r.text, r.fill.unwrap_or(0), text, light);
+                let mut value = self.steady_level(&d.key, &r.text, r.fill.unwrap_or(0), text, light);
+                let reserved = if r.text.is_empty() { r.room.iter().map(|s| mask(s, text, light).w).max().unwrap_or(0) } else { 0 };
+                if reserved > value.w {
+                    let mut a = vec![0; (reserved * value.h) as usize];
+                    for y in 0..value.h {
+                        let from = (y * value.w) as usize;
+                        let to = (y * reserved) as usize;
+                        a[to..to + value.w as usize].copy_from_slice(&value.a[from..from + value.w as usize]);
+                    }
+                    value = Mask { w: reserved, h: value.h, a };
+                }
+                let empty_value = reading_value_empty(&r);
                 let Some(fill) = r.fill.filter(|_| self.ring) else {
-                    let icon_only = off && (r.fill.is_none() || !self.show_bar);
+                    let icon_only = (off || empty_value) && (r.fill.is_none() || !self.show_bar);
                     let mut icon_piece = match custom_piece(Some(i), kept.icon.as_deref(), px(24.0), own, alpha, px(5.0)) {
                         Some(p) => p,
                         None => Piece::new(Some(i), self.icon_of(d, icons, caption_font, light), if icon_only && r.hot { red } else { own }, alpha, px(5.0)),
@@ -4180,7 +4195,7 @@ impl App {
                 p.second = Some((arc, color));
                 p.glow = glow;
                 pieces.push(p);
-                if !off {
+                if !off && !empty_value {
                     pieces.push(Piece::new(Some(i), value, color, alpha, 0));
                 }
                 continue;
@@ -8068,6 +8083,9 @@ impl App {
         if !self.card_anim.showing {
             return false;
         }
+        if drawn::card_slot(&content.key).is_some() && !content.dpi_hits.is_empty() {
+            return self.card_addon_point(&content).is_some();
+        }
         if content.noise.is_some() {
             return self.noise_hand(self.card_noise.hover);
         }
@@ -8075,6 +8093,15 @@ impl App {
             return false;
         }
         self.card_dpi_slot(&content).is_some()
+    }
+
+    /// Picture coordinates start at the card window's client origin (hover has no grip room).
+    fn card_addon_point(&self, content: &CardContent) -> Option<(i32, i32)> {
+        if !self.card_anim.showing || self.card_anim.prev.is_some() { return None; }
+        let (mut pt, mut rc) = (POINT::default(), RECT::default());
+        if unsafe { GetCursorPos(&mut pt).is_err() || GetWindowRect(self.card, &mut rc).is_err() } { return None; }
+        let (x, y) = (pt.x - rc.left, pt.y - rc.top);
+        content.dpi_hits.iter().any(|h| x >= h.x0 && x < h.x1 && y >= h.y0 && y < h.y1).then_some((x, y))
     }
 
     /// The chip under the mouse: (stage, its DPI).
@@ -8095,6 +8122,12 @@ impl App {
     /// Left click on a DPI chip: the mouse switches to that stage.
     fn card_click(&mut self) {
         let Some(content) = self.card_anim.content.clone() else { return };
+        if let Some(slot) = drawn::card_slot(&content.key) {
+            if let Some(pt) = self.card_addon_point(&content) {
+                drawn::press(slot, drawn::HOVER, pt, content.w, self.card_anim.scale);
+            }
+            return;
+        }
         if content.noise.is_some() {
             // The noise control takes its own clicks; elsewhere on this card nothing is clicked.
             if !self.card_anim.showing || self.card_anim.prev.is_some() {
@@ -8818,6 +8851,7 @@ impl App {
     }
 
     fn hide_tip(&mut self) {
+        float::card_taken();
         self.set_hovered(HWND::default(), None);
         self.card_pinned = None;
         self.card_away = None;
@@ -10428,6 +10462,7 @@ impl App {
     fn on_readings(&mut self) {
         self.paint_sensors();
         self.refresh_open_card(true);
+        float::refresh_hover(self);
     }
 
     /// Redraws the open card at its current device's position after a read or a change in age.
@@ -15341,6 +15376,7 @@ extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
                     let key = a.card_anim.content.as_ref().map(|c| c.key.clone());
                     if key.is_some_and(|k| drawn::owner_of_reading(&k).or_else(|| drawn::has_card(&k).then(|| drawn::owner(&k)).flatten()).is_some_and(|id| stale.contains(&id))) {
                         a.refresh_open_card(true);
+                        float::refresh_hover(a);
                     }
                 });
                 float::wake(&stale);
@@ -17480,6 +17516,18 @@ mod tests {
     }
 
     #[test]
+    fn interactive_hover_card_counts_as_under_the_pointer() {
+        let owner = unsafe { CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), None, WS_POPUP, 0, 0, 0, 0, None, None, None, None) }.unwrap();
+        let mut a = App { main: owner, card: owner, ..Default::default() };
+        a.card_anim.showing = true;
+        a.card_anim.visible = true;
+        a.card_away = Some(Instant::now() - Duration::from_secs(2));
+        a.away_step_at(owner, Instant::now());
+        assert!(a.card_anim.showing && a.card_away.is_none());
+        unsafe { DestroyWindow(owner) }.unwrap();
+    }
+
+    #[test]
     fn clicked_card_waits_for_a_click_by_default() {
         use settings::CardDismiss::{Away, OutsideClick};
         assert!(closes_when_away(false, OutsideClick)); // a hover card always follows the mouse
@@ -17770,6 +17818,14 @@ mod tests {
         let look = Look { compact: true, level_colors: true, show_bar: true, ..Default::default() };
         assert_eq!(look.switches(), [false, true, false, false, false, true, false, false, true, false, false]);
         assert_eq!(Look::from_switches(look.switches(), Rc::default()), look);
+    }
+
+    #[test]
+    fn icon_only_reading_has_no_text_piece_unless_room_is_requested() {
+        let empty = drawn::Reading::default();
+        assert!(reading_value_empty(&empty));
+        assert!(!reading_value_empty(&drawn::Reading { text: "42".into(), ..empty.clone() }));
+        assert!(!reading_value_empty(&drawn::Reading { room: vec!["888".into()], ..empty }));
     }
 
     #[test]
