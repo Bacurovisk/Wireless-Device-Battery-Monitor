@@ -24,10 +24,11 @@ const KEY: &str = "rog:pelta";
 /// (pid, key, name, cable). The Delta II (#252) answers the same reads, as the original C++
 /// BatteryHub does it (GPL-3.0, src/drivers/rog.cpp); not tried on hardware here. 1E6B is the
 /// dongle of its Phantom Blade Zero edition, with the same collections (owner's report on #252).
-const MODELS: [(u16, &str, &str, bool); 4] = [
+const MODELS: [(u16, &str, &str, bool); 5] = [
     (DONGLE, KEY, "ROG Pelta", false),
     (CABLE, KEY, "ROG Pelta", true),
     (0x1AFA, "rog:delta2", "ROG Delta II", false),
+    (0x1D41, "rog:delta2", "ROG Delta II KJP", false), // if3 FF00:0001, 64/64 (Discord)
     (0x1E6B, "rog:delta2", "ROG Delta II", false),
 ];
 /// ROG Cetra Open Wireless earbuds on their SpeedNova dongle: the levels are behind CC 12 12
@@ -230,6 +231,11 @@ pub fn poll(ctx: &mut PollContext) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn delta_ii_kjp_uses_the_delta_receiver_read() {
+        assert!(super::MODELS.contains(&(0x1D41, "rog:delta2", "ROG Delta II KJP", false)));
+    }
+
     #[test]
     fn delta_s_reply() {
         assert_eq!(super::delta_s_level(&[0, 0x12, 0x07, 0, 0, 0, 73]), Some(Some(73)));
