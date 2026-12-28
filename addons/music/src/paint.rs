@@ -208,14 +208,93 @@ fn font(px: f32, weight: i32, icons: bool) -> HFONT {
 
 /// `text` in `font`, cut with an ellipsis to at most `max` px.
 fn fitted(text: &str, f: HFONT, max: i32) -> Mask {
-    let mut m = line_mask(text, f, false);
+    fitted_for(text, f, max, false)
+}
+
+fn fitted_for(text: &str, f: HFONT, max: i32, light: bool) -> Mask {
+    let mut m = line_mask(text, f, light);
     let mut chars: Vec<char> = text.chars().take(120).collect();
     while m.w > max && chars.len() > 1 {
         let keep = (chars.len() as i32 * max / m.w.max(1)).clamp(1, chars.len() as i32 - 1);
         chars.truncate(keep as usize);
-        m = line_mask(&format!("{}\u{2026}", chars.iter().collect::<String>().trim_end()), f, false);
+        m = line_mask(&format!("{}\u{2026}", chars.iter().collect::<String>().trim_end()), f, light);
     }
     m
+}
+
+/// COLORREF (0x00BBGGRR) to the 0x00RRGGBB that `Canvas` draws.
+fn rgb_of(c: u32) -> u32 {
+    ((c & 0xFF) << 16) | (c & 0xFF00) | ((c >> 16) & 0xFF)
+}
+
+/// The hover card for the `music` widget (view 2), in BatteryHub's card colours (0xBBGGRR).
+/// Transparent canvas (`backed = false`): BatteryHub lays it onto the card's panel.
+pub fn hover_card(now: Option<&Now>, colors: &[u32], light: bool, s: f32) -> Option<(Vec<u32>, i32, i32)> {
+    let &[_panel, text, dim, _stroke, accent, _blue, _red, track, ..] = colors else { return None };
+    let [text, dim, accent, track] = [text, dim, accent, track].map(rgb_of);
+    let px = |v: f32| (v * s).round() as i32;
+    let (pad_x, pad_top, pad_bottom) = (px(16.0), px(14.0), px(14.0));
+    let Some(n) = now else {
+        let side = px(44.0);
+        let gap = px(12.0);
+        let title = line_mask(&crate::words::tr("Nothing playing"), font(13.5 * s, 600, false), light);
+        let w = (pad_x * 2 + side + gap + title.w).max(px(240.0)).min(px(360.0));
+        let h = pad_top + side + pad_bottom;
+        let mut c = Canvas { px: vec![0; (w * h) as usize], w, h, down: 0, left: 0, seen: (0, i32::MAX) };
+        let idle = Now::default();
+        art(&mut c, &idle, pad_x, pad_top, side, 8.0 * s, text);
+        let max = w - pad_x * 2 - side - gap;
+        let title = if title.w <= max { title } else { fitted_for(&crate::words::tr("Nothing playing"), font(13.5 * s, 600, false), max, light) };
+        c.text(&title, pad_x + side + gap, pad_top + (side - title.h) / 2, text, 1.0);
+        return Some((c.px, w, h));
+    };
+    let w = px(324.0);
+    let side = px(52.0);
+    let gap = px(12.0);
+    let text_x = pad_x + side + gap;
+    let text_max = w - text_x - pad_x;
+    let title = fitted_for(&n.title, font(13.5 * s, 600, false), text_max, light);
+    let artist = (!n.artist.is_empty()).then(|| fitted_for(&n.artist, font(12.0 * s, 400, false), text_max, light));
+    let has_bar = n.len > 0.5;
+    let bar_h = px(4.0).max(2);
+    let bar_gap = px(12.0);
+    let time_gap = px(6.0);
+    let run = if n.playing { n.read.map_or(0.0, |t| t.elapsed().as_secs_f64()) } else { 0.0 };
+    let at = (n.at + run).clamp(0.0, n.len.max(0.0));
+    let time_f = font(11.0 * s, 400, false);
+    let (elapsed, total) = if has_bar {
+        (Some(line_mask(&clock(at), time_f, light)), Some(line_mask(&clock(n.len), time_f, light)))
+    } else {
+        (None, None)
+    };
+    let time_h = elapsed.as_ref().zip(total.as_ref()).map_or(0, |(a, b)| a.h.max(b.h));
+    let h = pad_top + side + if has_bar { bar_gap + bar_h + time_gap + time_h } else { 0 } + pad_bottom;
+    let mut c = Canvas { px: vec![0; (w * h) as usize], w, h, down: 0, left: 0, seen: (0, i32::MAX) };
+    art(&mut c, n, pad_x, pad_top, side, 8.0 * s, text);
+    let line_gap = artist.as_ref().map_or(0, |_| px(2.0));
+    let block_h = title.h + line_gap + artist.as_ref().map_or(0, |m| m.h);
+    let top = pad_top + (side - block_h) / 2;
+    c.text(&title, text_x, top, text, 1.0);
+    if let Some(a) = &artist {
+        c.text(a, text_x, top + title.h + line_gap, dim, 1.0);
+    }
+    if has_bar {
+        let bx = pad_x;
+        let by = pad_top + side + bar_gap;
+        let bw = w - pad_x * 2;
+        let r = bar_h as f32 / 2.0;
+        c.round(bx, by, bw, bar_h, r, 1.0, |_, _| track);
+        let done = ((bw as f64 * at / n.len).round() as i32).clamp(0, bw);
+        if done > 0 {
+            c.round(bx, by, done.max(bar_h.min(bw)), bar_h, r, 1.0, |_, _| accent);
+        }
+        if let (Some(a), Some(b)) = (&elapsed, &total) {
+            let ty = by + bar_h + time_gap;
+            c.text(a, bx, ty, dim, 1.0);
+            c.text(b, bx + bw - b.w, ty, dim, 1.0);
+        }
+    }
+    Some((c.px, w, h))
 }
 
 /// Lines of an LRC text: "[mm:ss.xx] words" (a line may have several stamps).
@@ -1218,6 +1297,139 @@ fn card_in(style: Style, n: &Now, s: f32, band: i32) -> (Vec<u32>, i32, i32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn crc32(bytes: &[u8]) -> u32 {
+        let mut crc = !0u32;
+        for &b in bytes {
+            crc ^= u32::from(b);
+            for _ in 0..8 {
+                crc = (crc >> 1) ^ (0xEDB8_8320 * (crc & 1));
+            }
+        }
+        !crc
+    }
+
+    fn adler32(bytes: &[u8]) -> u32 {
+        let (mut s1, mut s2) = (1u32, 0u32);
+        for &b in bytes {
+            s1 = (s1 + u32::from(b)) % 65521;
+            s2 = (s2 + s1) % 65521;
+        }
+        (s2 << 16) | s1
+    }
+
+    fn write_png(path: &std::path::Path, w: i32, h: i32, premul: &[u32], bg: u32) {
+        let mut raw = Vec::with_capacity((h * (1 + w * 4)) as usize);
+        for y in 0..h {
+            raw.push(0);
+            for x in 0..w {
+                let p = premul[(y * w + x) as usize];
+                let a = (p >> 24) & 0xFF;
+                let inv = 255 - a;
+                let ch = |sh: u32| (((p >> sh) & 0xFF) + ((bg >> sh) & 0xFF) * inv / 255).min(255) as u8;
+                raw.extend_from_slice(&[ch(16), ch(8), ch(0), 255]);
+            }
+        }
+        let mut zlib = vec![0x78, 0x01];
+        let mut pos = 0;
+        while pos < raw.len() {
+            let chunk = (raw.len() - pos).min(65535);
+            let last = pos + chunk == raw.len();
+            zlib.push(u8::from(last));
+            zlib.extend_from_slice(&(chunk as u16).to_le_bytes());
+            zlib.extend_from_slice(&(!(chunk as u16)).to_le_bytes());
+            zlib.extend_from_slice(&raw[pos..pos + chunk]);
+            pos += chunk;
+        }
+        zlib.extend_from_slice(&adler32(&raw).to_be_bytes());
+        let mut out = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+        let mut chunk = |kind: &[u8; 4], data: &[u8]| {
+            out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+            let mut body = Vec::with_capacity(4 + data.len());
+            body.extend_from_slice(kind);
+            body.extend_from_slice(data);
+            out.extend_from_slice(&body);
+            out.extend_from_slice(&crc32(&body).to_be_bytes());
+        };
+        let mut ihdr = Vec::with_capacity(13);
+        ihdr.extend_from_slice(&(w as u32).to_be_bytes());
+        ihdr.extend_from_slice(&(h as u32).to_be_bytes());
+        ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+        chunk(b"IHDR", &ihdr);
+        chunk(b"IDAT", &zlib);
+        chunk(b"IEND", &[]);
+        let _ = std::fs::create_dir_all(path.parent().unwrap());
+        std::fs::write(path, out).unwrap();
+    }
+
+    #[test]
+    fn manifest_enables_highlight_and_music_card() {
+        let mut buf = vec![0u8; 8192];
+        let n = unsafe { crate::widget::bh_addon_manifest(buf.as_mut_ptr(), buf.len()) };
+        let text = std::str::from_utf8(&buf[..n]).unwrap();
+        let o = windows::Data::Json::JsonObject::Parse(&windows::core::HSTRING::from(text)).unwrap();
+        let offers = o.GetNamedObject(&windows::core::HSTRING::from("offers")).unwrap();
+        assert!(offers.GetNamedBoolean(&windows::core::HSTRING::from("hover")).unwrap());
+        let widgets = o.GetNamedArray(&windows::core::HSTRING::from("widgets")).unwrap();
+        assert_eq!(widgets.Size().unwrap(), 2);
+        let music = widgets.GetObjectAt(0).unwrap();
+        assert_eq!(music.GetNamedString(&windows::core::HSTRING::from("key")).unwrap().to_string(), "music");
+        assert!(music.GetNamedBoolean(&windows::core::HSTRING::from("draw")).unwrap());
+        assert!(music.GetNamedBoolean(&windows::core::HSTRING::from("highlight")).unwrap());
+        assert_eq!(music.GetNamedString(&windows::core::HSTRING::from("card")).unwrap().to_string(), "music");
+        let lyrics = widgets.GetObjectAt(1).unwrap();
+        assert_eq!(lyrics.GetNamedString(&windows::core::HSTRING::from("key")).unwrap().to_string(), "lyrics");
+        assert!(lyrics.GetNamedBoolean(&windows::core::HSTRING::from("draw")).unwrap());
+        assert!(lyrics.GetNamedBoolean(&windows::core::HSTRING::from("highlight")).unwrap());
+        assert!(!lyrics.HasKey(&windows::core::HSTRING::from("card")).unwrap());
+        assert_eq!(lyrics.GetNamedString(&windows::core::HSTRING::from("setting")).unwrap().to_string(), "MusicLyricsApart");
+    }
+
+    #[test]
+    fn hover_card_renders_dark_light_and_idle() {
+        assert!(hover_card(None, &[0; 4], false, 1.0).is_none());
+        let cover: Vec<u32> = (0..COVER * COVER)
+            .map(|i| {
+                let (x, y) = (i % COVER, i / COVER);
+                let r = (40 + x * 180 / COVER) as u32;
+                let g = (90 + y * 110 / COVER) as u32;
+                let b = (200 - x * 80 / COVER) as u32;
+                0xFF00_0000 | (r << 16) | (g << 8) | b
+            })
+            .collect();
+        let n = Now {
+            title: "Midnight City Lights (Extended Mix)".into(),
+            artist: "The Night Runners".into(),
+            playing: true,
+            at: 92.0,
+            len: 215.0,
+            cover: Some(Arc::new(cover)),
+            ..Default::default()
+        };
+        // COLORREF: 0x00BBGGRR
+        let dark = [0x0024_201C, 0x00F5_F5F5, 0x00A8_A39E, 0x003D_3834, 0x00F0_9E4C, 0x00F0_9E4C, 0x004D_48E5, 0x0047_423E];
+        let light = [0x00F5_F3F0, 0x001A_1A1A, 0x0066_625E, 0x00D8_D4CE, 0x00C8_6418, 0x00C8_6418, 0x0038_2CC8, 0x00DC_D8D2];
+        let out_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.git/t194");
+
+        let (d_px, d_w, d_h) = hover_card(Some(&n), &dark, false, 1.5).unwrap();
+        let (l_px, l_w, l_h) = hover_card(Some(&n), &light, true, 1.5).unwrap();
+        let (id_px, id_w, id_h) = hover_card(None, &dark, false, 1.5).unwrap();
+        let (il_px, il_w, il_h) = hover_card(None, &light, true, 1.5).unwrap();
+        assert!(d_w > 400 && d_h > 120);
+        assert_eq!((d_w, d_h), (l_w, l_h));
+        assert!(id_w >= 300 && id_h < d_h);
+        assert_eq!((id_w, id_h), (il_w, il_h));
+        assert!(d_px.iter().any(|&p| (p >> 24) > 200));
+        assert!(l_px.iter().any(|&p| (p >> 24) > 200));
+        assert!(id_px.iter().any(|&p| (p >> 24) > 100));
+        // Dark and light cards must use different text/bar pixels.
+        assert_ne!(d_px, l_px);
+
+        write_png(&out_dir.join("music-card-dark.png"), d_w, d_h, &d_px, rgb_of(dark[0]));
+        write_png(&out_dir.join("music-card-light.png"), l_w, l_h, &l_px, rgb_of(light[0]));
+        write_png(&out_dir.join("music-card-idle-dark.png"), id_w, id_h, &id_px, rgb_of(dark[0]));
+        write_png(&out_dir.join("music-card-idle-light.png"), il_w, il_h, &il_px, rgb_of(light[0]));
+    }
 
     /// By hand: `cargo test --release -- --ignored --nocapture a_frame`.
     #[test]

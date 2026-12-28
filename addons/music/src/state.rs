@@ -195,6 +195,13 @@ pub unsafe extern "C" fn bh_addon_draw(ask: *const Ask, ctx: *mut c_void, take: 
             draw::give_back(px);
             done
         }
+        (MUSIC, 2) => {
+            let Some((px, w, h)) = paint::hover_card(now.as_ref(), a.colors(), light, a.scale) else { return 0 };
+            let next = if now.as_ref().is_some_and(|n| n.playing && n.len > 0.5) { 1000 } else { 0 };
+            let done = draw::hand(ctx, take, &px, (w, h), next, look(now.as_ref()), &[], false);
+            draw::give_back(px);
+            done
+        }
         (LYRICS, 0 | 1) => {
             let Some(n) = now else { return 0 };
             let next = if n.playing { paint::lyrics_rest(&n, a.view == 1).map_or(step, |ms| ms.max(step)) } else { 0 };

@@ -7,7 +7,7 @@
 pub unsafe extern "C" fn bh_addon_manifest(buf: *mut u8, cap: usize) -> usize {
     const TEXT: &str = r#"{
  "name":"Music","description":"What is playing, with the player's buttons","icon":"E8D6",
- "offers":{"settings":true,"shortcuts":true,"scroll":true,"show":true,"position":true,"lock":true,"hover":false,"click":true,"network":true},
+ "offers":{"settings":true,"shortcuts":true,"scroll":true,"show":true,"position":true,"lock":true,"hover":true,"click":true,"network":true},
  "actions":[{"command":"play","name":"Play or pause"},{"command":"next","name":"Next track"},{"command":"previous","name":"Previous track"}],
  "settings":[
   {"kind":"choose","key":"MusicApp","glyph":"E8D6","name":"Show music from","auto":"Automatic"},
@@ -22,7 +22,7 @@ pub unsafe extern "C" fn bh_addon_manifest(buf: *mut u8, cap: usize) -> usize {
   {"kind":"toggle","key":"MusicMute","glyph":"E74F","name":"Mute: hold the key and click the wheel over the music","default":0}],
  "note":"The music widget shows what plays in the player you choose. Lyrics and sharper covers are fetched only if you switch them on.",
  "asks":[{"key":"MusicLyrics","name":"Song lyrics","about":"Show the words of the song that plays, line by line. They come from lrclib.net, which is sent the song's title, artist and length. Nothing else is sent."},{"key":"MusicCovers","name":"Sharper covers","about":"Look for a larger picture when the player gives a small one. It comes from Apple's iTunes search, which is sent the song's title and artist. Nothing else is sent."}],
- "widgets":[{"key":"music","name":"Music","glyph":"E8D6","draw":true},{"key":"lyrics","name":"Lyrics","glyph":"E8F1","draw":true,"setting":"MusicLyricsApart"}],
+ "widgets":[{"key":"music","name":"Music","glyph":"E8D6","draw":true,"highlight":true,"card":"music"},{"key":"lyrics","name":"Lyrics","glyph":"E8F1","draw":true,"highlight":true,"setting":"MusicLyricsApart"}],
  "wheel":{"command":"volume","key":"MusicScroll","default":1,"click":"mute","click_key":"MusicMute"}}"#;
     let n = TEXT.len().min(cap);
     unsafe { std::ptr::copy_nonoverlapping(TEXT.as_ptr(), buf, n) };
