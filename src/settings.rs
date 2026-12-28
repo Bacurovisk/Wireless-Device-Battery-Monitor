@@ -380,15 +380,26 @@ pub fn set_card_open(settings_key: &str, device_key: &str, mode: CardOpen) -> bo
 /// How long the mouse must rest on a device before its card or tooltip opens, in milliseconds.
 /// 0 (the default) opens it at once, as before (#1198).
 pub const HOVER_DELAYS: [u32; 4] = [0, 300, 500, 1000];
+pub const TASKBAR_HOVER_DELAY: &str = "TaskbarHoverDelay";
 
-pub fn card_delay(settings_key: &str, device_key: &str) -> u32 {
-    dword(settings_key, "CardDelay", device_key)
-        .filter(|ms| HOVER_DELAYS.contains(ms))
-        .unwrap_or(0)
+fn taskbar_hover_delay(settings_key: &str) -> u32 {
+    util::reg_get_dword(settings_key, TASKBAR_HOVER_DELAY).filter(|ms| HOVER_DELAYS.contains(ms)).unwrap_or(0)
 }
 
-pub fn set_card_delay(settings_key: &str, device_key: &str, ms: u32) -> bool {
-    set_dword(settings_key, "CardDelay", device_key, ms)
+// An explicit "Instant" (0) still wins when the taskbar has a delay.
+fn device_delay(settings_key: &str, device_key: &str) -> Option<u32> {
+    dword(settings_key, "CardDelay", device_key).filter(|ms| HOVER_DELAYS.contains(ms))
+}
+
+pub fn card_delay(settings_key: &str, device_key: &str) -> u32 {
+    device_delay(settings_key, device_key).unwrap_or_else(|| taskbar_hover_delay(settings_key))
+}
+
+pub fn set_card_delay(settings_key: &str, device_key: &str, ms: Option<u32>) -> bool {
+    match ms {
+        Some(ms) => set_dword(settings_key, "CardDelay", device_key, ms),
+        None => inst::open(HKCU, &sub(settings_key, "CardDelay"), true).is_none_or(|k| k.get(device_key).is_none() || k.delete_value(device_key)),
+    }
 }
 
 /// What closes a card opened with "Card on click". The second choice is the default: it behaves
@@ -1011,6 +1022,7 @@ const DEVICE_SUBKEYS: &[&str] = &[
     "CardBgFile",
     "CardBgDim",
     "CardOpen",
+    "CardDelay",
     "Hover",
     "CardOnClick",
     "CardDismiss",
@@ -1461,6 +1473,7 @@ const ITEM_CARD_BG_DIM: usize = 57; // + index into CARD_BG_DIMS
 const ITEM_SAVE_PROFILE_FIRST: usize = 15;
 const ITEM_DPI: usize = 63;
 const ITEM_CARD_DELAY: usize = 64; // + index into HOVER_DELAYS
+const ITEM_TASKBAR_DELAY: usize = 68;
 const ITEM_SETTINGS: usize = 69;
 const ITEM_KEEP_HISTORY: usize = 70; // + index into KEEP_DAYS
 const _: () = assert!(ITEM_KEEP_HISTORY + crate::history::KEEP_DAYS.len() <= STRIDE);
@@ -1470,7 +1483,7 @@ const _: () = assert!(ITEM_THRESHOLD + THRESHOLDS.len() <= ITEM_SAVE_PROFILE_FIR
 const _: () = assert!(ITEM_RESET_ICON < STRIDE);
 const _: () = assert!(ITEM_BUDS + BudsStyle::ALL.len() <= ITEM_CONFIGURE && ITEM_CONFIGURE < STRIDE);
 const _: () = assert!(ITEM_CARD_DISMISS_CLICK < STRIDE && ITEM_SAME_NAME_PROMPT < STRIDE);
-const _: () = assert!(ITEM_CARD_BG_DIM + CARD_BG_DIMS.len() <= ITEM_CARD_DELAY && ITEM_CARD_DELAY + HOVER_DELAYS.len() <= STRIDE);
+const _: () = assert!(ITEM_CARD_BG_DIM + CARD_BG_DIMS.len() <= ITEM_CARD_DELAY && ITEM_CARD_DELAY + HOVER_DELAYS.len() <= ITEM_TASKBAR_DELAY && ITEM_TASKBAR_DELAY < ITEM_SETTINGS);
 
 const PROFILE_MENU_BASE: usize = 400;
 const PROFILE_FOLLOW_DEFAULT: usize = 0;
@@ -1536,8 +1549,8 @@ pub enum DeviceAction {
     CardDismiss(CardDismiss),
     ToggleCardChart,
     ToggleCardTime,
-    /// How long the mouse must rest before an "On hover" card or tooltip opens, in milliseconds.
-    CardDelay(u32),
+    /// Milliseconds before a hover card or tooltip opens. None follows the taskbar.
+    CardDelay(Option<u32>),
     ToggleBatteryOnly,
     /// Days.
     KeepHistory(u32),
@@ -1586,7 +1599,7 @@ fn checkbox(menu: HMENU, id: usize, label: &str, enabled: bool, icons: &mut Menu
 }
 
 fn append_card_choices(
-    info: HMENU, id: &impl Fn(usize) -> usize, mode: CardOpen, delay: Option<u32>, details: Option<(bool, bool)>, icons: &mut MenuIcons,
+    info: HMENU, id: &impl Fn(usize) -> usize, mode: CardOpen, device: Option<(&str, &str)>, details: Option<(bool, bool)>, icons: &mut MenuIcons,
 ) {
     unsafe {
         if let Ok(hover) = CreatePopupMenu() {
@@ -1597,8 +1610,8 @@ fn append_card_choices(
             let _ = AppendMenuW(info, MF_STRING | MF_POPUP | checked(selected), hover.0 as usize, &hs(&tr("On hover")));
         }
         // Next to "On hover", which is the only choice it applies to (#1198).
-        if let Some(ms) = delay.filter(|_| matches!(mode, CardOpen::HoverCard | CardOpen::HoverTip)) {
-            append_card_delays(info, id, ms, icons);
+        if let Some((settings_key, key)) = device.filter(|_| matches!(mode, CardOpen::HoverCard | CardOpen::HoverTip)) {
+            append_card_delays(info, id, device_delay_choices(settings_key, key), icons);
         }
         for (item, choice) in [(ITEM_CARD_ON_CLICK, CardOpen::Click), (ITEM_HOVER_OFF, CardOpen::Nothing)] {
             let _ = AppendMenuW(info, MF_STRING | checked(mode == choice), id(item), &hs(&tr(choice.label())));
@@ -1611,18 +1624,35 @@ fn append_card_choices(
     }
 }
 
-/// "Hover delay": how long the mouse must rest on a device before its card or tooltip opens
-/// (#1198). Only "On hover" waits: a card opened by a click opens at once.
-fn append_card_delays(info: HMENU, id: &impl Fn(usize) -> usize, current: u32, icons: &mut MenuIcons) {
+fn delay_label(ms: u32) -> String {
+    match ms {
+        0 => tr("Instant"),
+        ms if ms % 1000 == 0 => format!("{} s", ms / 1000),
+        ms => format!("{ms} ms"),
+    }
+}
+
+fn delay_choices(first: usize, current: Option<u32>) -> Vec<(usize, String, bool)> {
+    HOVER_DELAYS.into_iter().enumerate().map(|(i, ms)| (first + i, delay_label(ms), current == Some(ms))).collect()
+}
+
+fn device_delay_choices(settings_key: &str, key: &str) -> Vec<(usize, String, bool)> {
+    let current = device_delay(settings_key, key);
+    let mut choices = delay_choices(ITEM_CARD_DELAY, current);
+    let label = format!("{} · {}", tr("Taskbar"), delay_label(taskbar_hover_delay(settings_key)));
+    choices.push((ITEM_TASKBAR_DELAY, label, current.is_none()));
+    choices
+}
+
+pub fn append_taskbar_delay(menu: HMENU, first: usize, settings_key: &str, icons: &mut MenuIcons) {
+    append_card_delays(menu, &|id| id, delay_choices(first, Some(taskbar_hover_delay(settings_key))), icons);
+}
+
+fn append_card_delays(info: HMENU, id: &impl Fn(usize) -> usize, choices: Vec<(usize, String, bool)>, icons: &mut MenuIcons) {
     unsafe {
         let Ok(delays) = CreatePopupMenu() else { return };
-        for (index, ms) in HOVER_DELAYS.iter().enumerate() {
-            let label = match *ms {
-                0 => tr("Instant"),
-                ms if ms % 1000 == 0 => format!("{} s", ms / 1000),
-                ms => format!("{ms} ms"),
-            };
-            let _ = AppendMenuW(delays, MF_STRING | checked(*ms == current), id(ITEM_CARD_DELAY + index), &hs(&label));
+        for (item, label, selected) in choices {
+            let _ = AppendMenuW(delays, MF_STRING | checked(selected), id(item), &hs(&label));
         }
         attach_submenu(info, delays, &tr("Hover delay"), icons, glyph::CLOCK);
     }
@@ -1898,7 +1928,7 @@ pub fn append_device_menus(
             if let Ok(info) = CreatePopupMenu() {
                 let mode = card_open(settings_key, &d.key);
                 let details = (!sys && !only).then(|| (card_chart(settings_key, &d.key), card_time(settings_key, &d.key)));
-                append_card_choices(info, &id, mode, Some(card_delay(settings_key, &d.key)), details, icons);
+                append_card_choices(info, &id, mode, Some((settings_key, &d.key)), details, icons);
                 if mode == CardOpen::Click && let Ok(close) = CreatePopupMenu() {
                     let dismiss = card_dismiss(settings_key, &d.key);
                     let _ = AppendMenuW(close, MF_STRING | checked(dismiss == CardDismiss::Away), id(ITEM_CARD_DISMISS_AWAY), &hs(&tr("When the mouse leaves the card")));
@@ -2019,13 +2049,9 @@ pub fn device_setting_rows(settings_key: &str, d: &DeviceStatus) -> Vec<SettingR
             (ITEM_CARD_ON_CLICK, CardOpen::Click), (ITEM_HOVER_OFF, CardOpen::Nothing),
         ].into_iter().map(|(item, c)| (item, tr(c.label()), c == mode)).collect()));
     if matches!(mode, CardOpen::HoverCard | CardOpen::HoverTip) {
-        let current = card_delay(settings_key, &d.key);
         add(glyph::CLOCK, n_("Hover delay"),
             n_("How long the mouse must rest on the device before its card or tooltip appears. A longer delay stops cards from popping up when the mouse only passes by."),
-            Control::Choice(HOVER_DELAYS.iter().enumerate().map(|(j, ms)| {
-                let label = if *ms == 0 { tr("Instant") } else { format!("{} s", *ms as f32 / 1000.0) };
-                (ITEM_CARD_DELAY + j, label, *ms == current)
-            }).collect()));
+            Control::Choice(device_delay_choices(settings_key, &d.key)));
     }
     if mode == CardOpen::Click {
         let dismiss = card_dismiss(settings_key, &d.key);
@@ -2175,7 +2201,8 @@ pub fn decode_menu_id(id: usize) -> Option<(usize, DeviceAction)> {
         ITEM_CARD_BG => DeviceAction::CardBackground,
         ITEM_RESET_CARD_BG => DeviceAction::ResetCardBackground,
         i if (ITEM_CARD_BG_DIM..ITEM_CARD_BG_DIM + CARD_BG_DIMS.len()).contains(&i) => DeviceAction::CardBgDim(CARD_BG_DIMS[i - ITEM_CARD_BG_DIM]),
-        i if (ITEM_CARD_DELAY..ITEM_CARD_DELAY + HOVER_DELAYS.len()).contains(&i) => DeviceAction::CardDelay(HOVER_DELAYS[i - ITEM_CARD_DELAY]),
+        ITEM_TASKBAR_DELAY => DeviceAction::CardDelay(None),
+        i if (ITEM_CARD_DELAY..ITEM_CARD_DELAY + HOVER_DELAYS.len()).contains(&i) => DeviceAction::CardDelay(Some(HOVER_DELAYS[i - ITEM_CARD_DELAY])),
         ITEM_MOVE_BACK => DeviceAction::Move(false),
         ITEM_MOVE_ON => DeviceAction::Move(true),
         ITEM_RESET_HISTORY => DeviceAction::ResetHistory,
@@ -2378,6 +2405,30 @@ mod tests {
     }
 
     #[test]
+    fn hover_delay_follows_the_taskbar_until_overridden_even_by_instant() {
+        let sk = format!(r"Software\BatteryHubTest-hover-delay-{}", std::process::id());
+        assert_eq!(card_delay(&sk, "mouse"), 0);
+        let taskbar = inst::create(HKCU, &sk).unwrap();
+        assert!(taskbar.set_dword(TASKBAR_HOVER_DELAY, 300));
+        assert_eq!(card_delay(&sk, "mouse"), 300);
+        assert!(set_card_delay(&sk, "mouse", Some(0)));
+        assert!(set_card_delay(&sk, "keyboard", Some(500)));
+        assert!(taskbar.set_dword(TASKBAR_HOVER_DELAY, 1000));
+        assert_eq!(card_delay(&sk, "mouse"), 0);
+        assert_eq!(card_delay(&sk, "keyboard"), 500);
+        assert_eq!(card_delay(&sk, "headset"), 1000);
+        assert_eq!(row_action(ITEM_TASKBAR_DELAY), Some(DeviceAction::CardDelay(None)));
+        assert!(set_card_delay(&sk, "mouse", None));
+        assert_eq!(card_delay(&sk, "mouse"), 1000);
+        forget_device(&sk, "keyboard");
+        assert_eq!(card_delay(&sk, "keyboard"), 1000);
+        assert!(taskbar.set_dword(TASKBAR_HOVER_DELAY, 42));
+        assert_eq!(card_delay(&sk, "mouse"), 0);
+        drop(taskbar);
+        inst::delete_tree(HKCU, &sk);
+    }
+
+    #[test]
     fn device_information_menu_keeps_card_fields_available_only_in_detailed_modes() {
         use windows::Win32::Foundation::HWND;
         use windows::Win32::UI::WindowsAndMessaging::{DestroyMenu, GetMenuItemCount, GetMenuItemID, GetMenuState, GetSubMenu, MF_BYCOMMAND};
@@ -2386,7 +2437,7 @@ mod tests {
         let device = DeviceStatus { key: "mouse".into(), kind: DeviceKind::Mouse, ..Default::default() };
         assert!(set_card_chart(&sk, &device.key, false));
         assert!(set_card_time(&sk, &device.key, true));
-        assert!(set_card_delay(&sk, &device.key, 500));
+        assert!(set_card_delay(&sk, &device.key, Some(500)));
         for (mode, only) in [
             (CardOpen::HoverCard, false), (CardOpen::HoverTip, false), (CardOpen::Nothing, false),
             (CardOpen::Click, true), (CardOpen::Click, false),
@@ -2439,9 +2490,10 @@ mod tests {
             assert_eq!(choice_of(ITEM_CARD_DELAY).is_some(), opens_on_hover);
             if let Some(delays) = choice_of(ITEM_CARD_DELAY) {
                 assert_eq!(card_delay(&sk, &device.key), 500);
+                assert_eq!(delays.iter().filter(|(_, _, on)| *on).count(), 1);
                 for (index, ms) in HOVER_DELAYS.iter().enumerate() {
                     assert_eq!(delays[index].2, *ms == 500);
-                    assert_eq!(row_action(ITEM_CARD_DELAY + index), Some(DeviceAction::CardDelay(*ms)));
+                    assert_eq!(row_action(ITEM_CARD_DELAY + index), Some(DeviceAction::CardDelay(Some(*ms))));
                 }
             }
             assert_eq!(choice_of(ITEM_CARD_DISMISS_AWAY).is_some(), mode == CardOpen::Click);
@@ -2548,11 +2600,16 @@ mod tests {
         let key = format!(r"Software\BatteryHubTest-join-zero-{}", std::process::id());
         assert!(set_card_chart(&key, "receiver", false));
         assert!(set_card_chart(&key, "cable", true));
+        assert!(set_card_delay(&key, "receiver", Some(0)));
+        assert!(set_card_delay(&key, "cable", Some(300)));
         move_device_settings(&key, "cable", "receiver");
+        assert_eq!(device_delay(&key, "receiver"), Some(0));
+        assert_eq!(device_delay(&key, "cable"), None);
         assert!(set_merged(&key, "cable", "receiver"));
         let while_joined = card_chart(&key, "receiver");
         assert!(clear_merged(&key, "cable"));
         restore_device_settings(&key, "cable", "receiver");
+        assert_eq!(device_delay(&key, "cable"), Some(300));
         let after_separation = (card_chart(&key, "receiver"), card_chart(&key, "cable"));
         assert!(inst::delete_tree(HKCU, &key));
         assert!(!while_joined);

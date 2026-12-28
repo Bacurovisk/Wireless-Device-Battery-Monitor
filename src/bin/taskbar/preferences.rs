@@ -149,12 +149,13 @@ fn radio(id: usize) -> bool {
         return false;
     }
     if let Some((_, a)) = settings::decode_menu_id(id) {
-        return matches!(a, D::CardDismiss(_) | D::CardOpen(_) | D::Threshold(_) | D::IconColor(_) | D::CustomColor | D::Buds(_) | D::CardBgDim(_) | D::KeepHistory(_));
+        return matches!(a, D::CardDismiss(_) | D::CardOpen(_) | D::CardDelay(_) | D::Threshold(_) | D::IconColor(_) | D::CustomColor | D::Buds(_) | D::CardBgDim(_) | D::KeepHistory(_));
     }
     matches!(id, ID_SIDE_RIGHT | ID_SIDE_LEFT | ID_SIDE_BEFORE | ID_SIDE_ICONS | ID_LANG_AUTO |
         ID_MONITOR_ALL..=ID_MONITOR_GONE |
         ID_POSITION_FIRST..=ID_POSITION_CUSTOM | ID_HEIGHT_FIRST..=ID_HEIGHT_CUSTOM | ID_LANG_FIRST..=ID_LANG_LAST)
         || (ID_TEXT_SIZE_FIRST..ID_TEXT_SIZE_FIRST + TEXT_SIZES.len()).contains(&id)
+        || ID_HOVER_DELAY.contains(&id)
         || (ID_INTERVAL_BASE..ID_INTERVAL_BASE + INTERVALS.len()).contains(&id)
         || (ID_KEEP_LEVEL_BASE..ID_KEEP_LEVEL_BASE + KEEP_LEVEL_HOURS.len()).contains(&id)
 }
@@ -415,6 +416,7 @@ mod tests {
             ID_BEDTIME_FROM_FIRST..ID_BEDTIME_FROM_FIRST + BEDTIME_FROM.len(),
             ID_MOVE_TICKED_FIRST..ID_MOVE_TICKED_FIRST + MOVE_TICKED.len(),
             ID_TEXT_SIZE_FIRST..ID_TEXT_SIZE_FIRST + TEXT_SIZES.len(),
+            ID_HOVER_DELAY,
             ID_KEEP_LEVEL_BASE..ID_KEEP_LEVEL_BASE + KEEP_LEVEL_HOURS.len(),
             ID_INTERVAL_BASE..ID_INTERVAL_BASE + INTERVALS.len(),
             ID_POSITION_FIRST..ID_POSITION_CUSTOM + 1,
@@ -491,6 +493,7 @@ mod tests {
             }
             AppendMenuW(system, MF_STRING, ID_AUTOSTART, w!("Start")).unwrap();
             AppendMenuW(system, MF_STRING | MF_GRAYED, ID_SILENT_UPDATE, w!("Silent")).unwrap();
+            settings::append_taskbar_delay(widget, ID_HOVER_DELAY.start, key, &mut icons);
             settings::append_device_profiles(system, key, &mut icons);
             AppendMenuW(menu, MF_POPUP, widget.0 as usize, w!("Widget")).unwrap();
             AppendMenuW(menu, MF_POPUP, system.0 as usize, w!("System")).unwrap();
@@ -508,11 +511,20 @@ mod tests {
             assert_eq!(view.children.len(), 5);
             assert!(has(&view.children[0], ID_SHOW_PERCENT));
             assert!(has(&view.children[1], ID_LOCK_ORDER));
+            let delay = view.children[1].children.iter().flat_map(|g| &g.children).find(|r| has(r, ID_HOVER_DELAY.start)).unwrap();
+            assert_eq!(delay.kind, Kind::Select);
+            assert_eq!(delay.children.iter().filter(|r| r.checked).count(), 1);
+            assert!(delay.children.iter().map(|r| view.resolve(r.token).unwrap()).eq(ID_HOVER_DELAY));
             assert!(has(&view.children[4], ID_AUTOSTART));
             let devices = &view.children[3].children[0].children;
             assert_eq!(devices.len(), 2);
             assert_eq!(devices[1].title, tr(settings::NEW_DEVICE_PROFILES));
             let rows: Vec<_> = devices[0].children.iter().flat_map(|g| &g.children).collect();
+            let delay = rows.iter().flat_map(|r| &r.children).find(|r| r.title == tr("Hover delay")).unwrap();
+            assert_eq!(delay.kind, Kind::Select);
+            assert_eq!(delay.children.len(), settings::HOVER_DELAYS.len() + 1);
+            let inherited = delay.children.iter().find(|r| r.checked).unwrap();
+            assert_eq!(settings::decode_menu_id(view.resolve(inherited.token).unwrap()), Some((0, D::CardDelay(None))));
             assert!(devices[0].children.len() > 2 && devices[0].children.iter().all(|g| g.kind == Kind::Group));
             assert!(rows.iter().any(|r| r.kind == Kind::Toggle));
             let last = rows.last().unwrap();

@@ -534,6 +534,7 @@ const TEXT_SIZES: [(u32, &str); 5] = [
 const TEXT_SIZE_DEFAULT: u32 = 13;
 const ID_TEXT_SIZE_FIRST: usize = 230;
 const ID_TEXT_BOLD: usize = 236;
+const ID_HOVER_DELAY: std::ops::Range<usize> = 240..240 + settings::HOVER_DELAYS.len();
 const ID_PAUSE_IN_GAMES: usize = 250;
 /// "Try to read unknown devices" (experimental).
 const ID_TRY_UNKNOWN: usize = 259;
@@ -8545,10 +8546,12 @@ impl App {
             self.set_hovered(HWND::default(), None);
             return;
         }
-        let under = hit.and_then(|h| self.strip_device(on, h.0));
-        let mode = under.as_ref().map_or(settings::CardOpen::HoverCard, |d| settings::card_open(SETTINGS_KEY, &d.key));
-        // How long the mouse must rest before this device's card or tooltip opens (#1198).
-        let delay = under.as_ref().map_or(0, |d| settings::card_delay(SETTINGS_KEY, &d.key));
+        let mode = device.as_deref().map_or(settings::CardOpen::HoverCard, |key| settings::card_open(SETTINGS_KEY, key));
+        // Only hover cards and tooltips use the device's delay or the taskbar default (#1198).
+        let delay = match mode {
+            settings::CardOpen::HoverCard | settings::CardOpen::HoverTip => device.as_deref().map_or(0, |key| settings::card_delay(SETTINGS_KEY, key)),
+            _ => 0,
+        };
         self.card_away = None;
         // A clicked card in mouse-leave mode keeps its timer across strip visits. Auto-hide can
         // move the strip away without a corresponding WM_MOUSELEAVE.
@@ -8592,7 +8595,7 @@ impl App {
             } else {
                 self.tip_for = Some(key);
                 // A card or tooltip with a "Hover delay": WM_MOUSEHOVER opens it (#1198).
-                if hit.is_some() && delay > 0 && matches!(mode, settings::CardOpen::HoverCard | settings::CardOpen::HoverTip) {
+                if delay > 0 {
                     self.hover_waiting = Some(key);
                     return;
                 }
@@ -11760,6 +11763,7 @@ fn menu_continuation(id: usize, devices: &[DeviceStatus]) -> MenuContinuation {
         | ID_CAPTIONS | ID_TEXT_BOLD | ID_HIDE_SIGN | ID_SMALL_SIGN | ID_AUTOSTART | ID_ON_CHANGE | ID_PAUSE_IN_GAMES | ID_TRY_UNKNOWN | ID_MOUSE_DPI
         | ID_SOUND_TOGGLE | ID_NOTIFY_FULL | ID_SOUND_TEST | ID_BEDTIME | ID_BEDTIME_TEST | ID_BEDTIME_NOT_GAMES | ID_BEDTIME_NOT_VIDEOS | ID_UNLINK_ALL | ID_SOUND_RESET => Update,
         id if (ID_TEXT_SIZE_FIRST..ID_TEXT_SIZE_FIRST + TEXT_SIZES.len()).contains(&id)
+            || ID_HOVER_DELAY.contains(&id)
             || (ID_INTERVAL_BASE..ID_INTERVAL_BASE + INTERVALS.len()).contains(&id)
             || (ID_KEEP_LEVEL_BASE..ID_KEEP_LEVEL_BASE + KEEP_LEVEL_HOURS.len()).contains(&id)
             || (ID_IDLE_PADS_FIRST..ID_IDLE_PADS_FIRST + batteryhub::idle_pads::CHOICES.len()).contains(&id)
@@ -12011,6 +12015,7 @@ unsafe fn show_menu_once(
                     &windows::core::HSTRING::from(tr("Grey hover card (instead of the taskbar's colour)")),
                 );
                 icons.set(widget, ID_GREY_CARD as u32, false, ui::glyph::PICTURE);
+                settings::append_taskbar_delay(widget, ID_HOVER_DELAY.start, SETTINGS_KEY, icons);
                 // Widget position: next to the clock or next to the taskbar icons (horizontal taskbars).
                 if let Ok(sub) = CreatePopupMenu() {
                     let _ = AppendMenuW(sub, MF_STRING, ID_SIDE_RIGHT, &windows::core::HSTRING::from(side_name("Right")));
@@ -12695,6 +12700,10 @@ unsafe fn show_menu_once(
                         a.pop_changed(target);
                     });
                 }
+                id if ID_HOVER_DELAY.contains(&id) => {
+                    save_dword(settings::TASKBAR_HOVER_DELAY, settings::HOVER_DELAYS[id - ID_HOVER_DELAY.start]);
+                    with_app(|a| a.hide_tip());
+                }
                 ID_GREY_CARD => {
                     with_app(|a| {
                         a.grey_card = !a.grey_card;
@@ -13351,7 +13360,7 @@ fn device_action(
         }
         DeviceAction::CardDelay(ms) => {
             settings::set_card_delay(SETTINGS_KEY, &d.key, ms);
-            dbg_log(&format!("menu: {} card_delay={ms} ms", d.key));
+            dbg_log(&format!("menu: {} card_delay={ms:?}", d.key));
             with_app(|a| a.hide_tip());
         }
         DeviceAction::SaveProfile(profile) => {
