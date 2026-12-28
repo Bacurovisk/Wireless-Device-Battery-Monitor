@@ -29,7 +29,7 @@ const fn model(id: (u16, u16), name: &'static str, kind: DeviceKind, via: &'stat
 }
 
 /// The cable of a device stands before its receiver: they share a key by name, and the first answer stands.
-const MODELS: [Model; 38] = [
+const MODELS: [Model; 39] = [
     // AULA's start / battery / end transaction on the same collection (the earlier C++ BatteryHub, aula_mouse_protocol.h).
     model((0x388D, 0x0025), "Lofree HYZEN67", DeviceKind::Keyboard, RECEIVER, |c| shape(c, 0xFF1C, 0x0092, 64, 64), aula_mouse::level),
     model((0x046A, 0x01E8), "CHERRY PIXIU98", DeviceKind::Keyboard, RECEIVER, |c| shape(c, 0xFF1C, 0x0092, 64, 64), pixiu98),
@@ -49,6 +49,7 @@ const MODELS: [Model; 38] = [
     model((0x413D, 0x2131), "ATK Battle Axe", DeviceKind::Gamepad, RECEIVER, |c| shape(c, 0xFF10, 0x0001, 64, 64), battle_axe),
     model((0x413D, 0x2204), "ZD Ultimate Legend", DeviceKind::Gamepad, RECEIVER, |c| shape(c, 0xFF7A, 0x0001, 65, 65), |c| HidDev::open(c)?.ask(&mojhon::REQUEST, 800, mojhon::parse)),
     model((0x379A, 0x0921), "Icefall PRO G375", DeviceKind::Keyboard, RECEIVER, |c| shape(c, 0xFF87, 0x0020, 64, 64), icefall),
+    model((0x260D, 0x2043), "DAREU A3 MAX", DeviceKind::Headset, RECEIVER, |c| c.iface == 3 && shape(c, 0x008C, 1, 64, 64), dareu_a3),
     model((0x6993, 0xB204), "Yealink headset", DeviceKind::Headset, "Yealink BT51 dongle", |c| shape(c, 0xFF00, 0x0000, 64, 64), yealink),
     model((0x1D57, 0xA001), "EWEADN G2", DeviceKind::Mouse, RECEIVER, |c| c.page() == 0xFF01 && c.usage() == 0x0001 && c.in_len() == 5, eweadn_g2),
     model((0x0BDA, 0xFFE0), "Darmoshark / Motospeed mouse", DeviceKind::Mouse, RECEIVER, |c| shape(c, 0xFFC1, 0x0001, 64, 64), realtek_8k),
@@ -241,6 +242,37 @@ fn icefall_level(r: &[u8]) -> Option<Level> {
 
 fn icefall(c: &HidColl) -> Option<Level> {
     HidDev::open(c)?.ask(&[0x06, 0x1F, 0x00, 0x00, 0x02, 0x21], 800, icefall_level)
+}
+
+// DAREU Audio 1.2.1, #1188. Only the 008C collection, not the adjacent FFAB one.
+fn a3_checksum(bytes: &[u8]) -> [u8; 2] {
+    let mut crc = 0xFFFFu16;
+    for &byte in bytes {
+        crc ^= u16::from(byte);
+        for _ in 0..8 {
+            crc = (crc >> 1) ^ if crc & 1 != 0 { 0x8005 } else { 0 };
+        }
+    }
+    crc.to_be_bytes()
+}
+
+fn a3_request() -> [u8; 64] {
+    let mut msg = [0; 64];
+    msg[..4].copy_from_slice(&[2, 0x12, 1, 0]);
+    let checksum = a3_checksum(&msg[..62]);
+    msg[62..].copy_from_slice(&checksum);
+    msg
+}
+
+fn a3_level(r: &[u8]) -> Option<Level> {
+    if r.len() != 64 || r[..4] != [2, 0x12, 1, 0] || r[62..] != a3_checksum(&r[..62]) {
+        return None;
+    }
+    Some((level(r[4])?, false)) // zero is also the request echo, charging unknown
+}
+
+fn dareu_a3(c: &HidColl) -> Option<Level> {
+    HidDev::open(c)?.ask(&a3_request(), 1000, a3_level)
 }
 
 /// Yealink USB Connect's battery question to the BT51 dongle (battery-hub, MIT, from the app): message
@@ -511,6 +543,19 @@ mod tests {
         assert_eq!(darmoshark_v2_level(&ultra), Some((96, false)));
         ultra[4] = 0; // asleep
         assert_eq!(darmoshark_v2_level(&ultra), None);
+    }
+
+    #[test]
+    fn dareu_a3_owner_sample() {
+        let mut r = a3_request();
+        assert_eq!(&r[62..], &[0x71, 0x12]);
+        assert_eq!(a3_level(&r), None);
+        r[4] = 0x5C;
+        r[62..].copy_from_slice(&[0x4C, 0x5E]);
+        assert_eq!(a3_level(&r), Some((92, false)));
+        assert_eq!(a3_level(&r[..63]), None);
+        r[4] -= 1;
+        assert_eq!(a3_level(&r), None);
     }
 
     #[test]
