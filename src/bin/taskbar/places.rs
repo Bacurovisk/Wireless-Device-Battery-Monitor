@@ -7,6 +7,8 @@ use batteryhub::util::{reg_get_dword, reg_get_string};
 const SIDE: &str = "WidgetLeft";
 const ADDON: &str = "Addon";
 const AWAY: &str = "AwayWidgets";
+/// The widget is away and the others were put where they stand now without it: its place takes no room.
+const CLOSED: &str = "WidgetClosed";
 /// How wide the widget was when its place was saved.
 pub(super) const WIDTH: &str = "WidgetWidth";
 const NUMBERS: [&str; 6] = [SIDE, "TaskbarOffset", "TaskbarOffsetY", "WidgetFreeX", "WidgetDock", WIDTH];
@@ -60,8 +62,25 @@ pub(super) fn away(root: &str) -> Vec<(String, i32)> {
     all.into_iter().filter_map(|(n, _, v)| Some((format!("{root}{n}"), i32::from_str_radix(v.strip_prefix("0x")?, 16).ok()?))).collect()
 }
 
-/// It is there again, or its gap is closed for good.
+pub(super) fn closed(key: &str) -> bool {
+    reg_get_dword(key, CLOSED) == Some(1)
+}
+
+/// Its gap is closed for good, until it is there again.
+pub(super) fn close(root: &str, key: &str) {
+    back(root, key);
+    if reg_get_dword(key, SIDE).is_some()
+        && let Some(k) = install::open(HKCU, key, true)
+    {
+        k.set_dword(CLOSED, 1);
+    }
+}
+
+/// It is there again.
 pub(super) fn back(root: &str, key: &str) {
+    if closed(key) {
+        batteryhub::util::reg_delete_value(key, CLOSED);
+    }
     if let (Some(name), Some(k)) = (key.strip_prefix(root), install::open(HKCU, &format!("{root}\\{AWAY}"), true)) {
         k.delete_value(name);
     }

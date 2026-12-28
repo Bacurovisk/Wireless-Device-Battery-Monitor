@@ -602,6 +602,8 @@ const _: () = assert!(
 pub const MAIN_CLASS: windows::core::PCWSTR = w!("BatteryHub.Taskbar.Main");
 const STRIP_CLASS: windows::core::PCWSTR = w!("BatteryHub.Taskbar.Strip");
 const SETTINGS_KEY: &str = batteryhub::install::TASKBAR.settings_key;
+/// Set once the places of earlier versions are gone through (`dock_rows`).
+const DOCKED: &str = "WidgetsDocked";
 const OVERFLOW_NOTICE_SHOWN: &str = "TaskbarOverflowNoticeShown";
 /// Folder name of this edition's data (%LOCALAPPDATA%\BatteryHub\Taskbar).
 const EDITION: &str = batteryhub::install::TASKBAR.short;
@@ -962,6 +964,8 @@ struct App {
     y_glide: Option<(f32, Instant)>,
     /// Widgets on their way to a new place, or after the mouse.
     glides: RefCell<Vec<Glide>>,
+    /// `dock_rows` went through the places of earlier versions.
+    docked: bool,
     /// Checks of the taskbar's left end left after a window opened or closed.
     left_probes: u8,
     /// The taskbar icons' alignment last seen (centred), to look at the items again when it changes.
@@ -3604,6 +3608,106 @@ impl App {
             self.place_widget(bar, strip);
         }
         self.learn_widths();
+        self.dock_rows();
+    }
+
+    /// Whether the widgets stand still and are all known, so that what they stand at can be told.
+    fn at_rest(&self) -> bool {
+        self.moving.is_none() && self.drag.is_none() && !self.fallback && self.loaded && !self.levels_changing() && !self.sliding() && self.presence.is_empty()
+    }
+
+    /// What a widget stands at holds it: one counted from the left end that stands beside one held by the
+    /// clock is held by the clock too from now on, and so goes along with it. The places of earlier
+    /// versions are gone through once, together with those of the widgets that are away.
+    fn dock_rows(&mut self) {
+        let left = |lay: &Layout| lay.side == SIDE_FREE && lay.dock == 0 && lay.free_x >= 0;
+        let once = !self.docked && batteryhub::util::reg_get_dword(SETTINGS_KEY, DOCKED).is_none();
+        self.docked |= !once;
+        if !once && !self.sensor_strips.iter().any(|m| left(&self.saved_layout_of(m.1))) || !self.at_rest() || self.vertical {
+            return;
+        }
+        let bars: Vec<HWND> = std::iter::once(self.taskbar).chain(self.mirrors.iter().map(|m| m.0)).filter(|&b| !self.follows_main(b)).collect();
+        let mut moved = false;
+        if once {
+            if !bars.iter().all(|&b| self.icons_known(b)) {
+                return;
+            }
+            for &bar in &bars {
+                moved |= self.dock_saved(bar, &self.room_on(bar));
+            }
+            save_dword(DOCKED, 1);
+            self.docked = true;
+        }
+        for bar in bars {
+            let stand = self.widgets_on(bar);
+            moved |= self.dock_beside(&stand, bar_scale(bar));
+        }
+        if moved {
+            self.ghosts.borrow_mut().clear();
+            self.last_place = Default::default();
+            self.place();
+            self.place_sensors();
+            self.sync_mirrors();
+        }
+    }
+
+    /// `docked_rows` for the places saved for `bar`, whose icons and end are `walls` and `end` (client x).
+    fn dock_saved(&mut self, bar: HWND, (walls, end): &(Vec<(i32, i32)>, i32)) -> bool {
+        let s = bar_scale(bar);
+        let open = stretches(walls, *end);
+        let px = |v: i32| (v as f32 / s).round() as i32;
+        let Some(from) = open.last().filter(|g| px(end - g.1) <= NEAR).map(|g| px(g.0)) else { return false };
+        let (strips, mut spots): (Vec<HWND>, Vec<Spot>) = self.spots_on(bar, None).into_iter().unzip();
+        self.ghosts.borrow_mut().clear();
+        let ghosts = self.ghosts_on(bar);
+        spots.extend(ghosts.iter().map(|g| g.spot));
+        let new = docked_rows(&spots, from, px(*end), NEAR);
+        let mut moved = false;
+        for (i, place) in new.into_iter().enumerate() {
+            let Some((free_x, width)) = place else { continue };
+            moved = true;
+            let put = |l: &mut Layout| (l.free_x, l.width) = (free_x, width);
+            match strips.get(i) {
+                Some(&h) => self.note_layout(h, true, put),
+                None => self.note_ghost(&ghosts[i - strips.len()].key, put),
+            }
+        }
+        self.ghosts.borrow_mut().clear();
+        moved
+    }
+
+    /// Of the widgets that `stand` (window, left, width) on a taskbar, those counted from the left end
+    /// that touch one held by the clock are held by the clock as well.
+    fn dock_beside(&mut self, stand: &[(HWND, i32, i32)], s: f32) -> bool {
+        let mut moved = false;
+        for pair in stand.windows(2).rev() {
+            let ((h, x, w), next) = (pair[0], pair[1]);
+            let (lay, beside) = (self.saved_layout_of(h), self.saved_layout_of(next.0));
+            if lay.side != SIDE_FREE || lay.dock != 0 || lay.free_x < 0 || beside.side != SIDE_FREE || beside.dock != 0 || beside.free_x >= 0 {
+                continue;
+            }
+            let near = (SNAP * s) as i32;
+            // Not one that is only pushed there, or has no place of its own.
+            let own = (self.layout_of(h).free_x as f32 * s).round() as i32;
+            if next.1 - x - w > near || (own - x).abs() > near || beside.width == 0 || self.stands_with_main(h) || self.stands_with_main(next.0) || self.fell_right.borrow().contains_key(&(h.0 as isize)) {
+                continue;
+            }
+            let place = (beside.free_x - beside.width, (w as f32 / s).round() as i32);
+            self.note_layout(h, true, |l| (l.free_x, l.width) = place);
+            moved = true;
+        }
+        moved
+    }
+
+    /// Changes the saved place `key` of a widget that is away.
+    fn note_ghost(&mut self, key: &str, f: impl FnOnce(&mut Layout)) {
+        if key == SETTINGS_KEY {
+            self.note_layout(self.strip, true, f);
+        } else if let Some(mut lay) = load_layout_at(key, &self.main_look()) {
+            f(&mut lay);
+            save_layout(key, &lay);
+            self.sensor_lays.borrow_mut().remove(key);
+        }
     }
 
     /// Places saved by earlier versions came without the widget's width: it is noted once, while the
@@ -3622,7 +3726,7 @@ impl App {
             .filter(|&(_, h)| !self.popping(h) && !float::is_out(self, h) && unsafe { IsWindowVisible(h).as_bool() })
             .filter_map(|(_, h)| self.view(h).filter(|v| !v.gone && !v.vertical && v.size.cx > 1 && v.presence.is_empty()).map(|v| (h, v.unscaled())))
             .collect();
-        if new.is_empty() || self.levels_changing() || self.sliding() || !self.presence.is_empty() {
+        if new.is_empty() || !self.at_rest() {
             return;
         }
         for (h, width) in new {
@@ -3632,7 +3736,7 @@ impl App {
             let bar = self.bar_of(h);
             let rest = self.spots_on(bar, None).into_iter().map(|s| s.1).chain(self.ghosts_on(bar).into_iter().map(|g| g.spot));
             let next = rest.filter(|s| s.dock == lay.dock && (s.free_x < 0) == (lay.free_x < 0)).map(|s| away(&s)).filter(|&d| d > 0).min();
-            let width = next.filter(|&d| d < width && width - d <= (SNAP * 2.5) as i32).unwrap_or(width);
+            let width = next.filter(|&d| d < width && width - d <= NEAR).unwrap_or(width);
             self.note_layout(h, true, |l| l.width = width);
         }
     }
@@ -4984,7 +5088,7 @@ impl App {
     fn row_on(&self, bar: HWND, me: Option<HWND>, room: impl Fn(&str) -> i32) -> Vec<(HWND, i32)> {
         let (strips, mut spots): (Vec<HWND>, Vec<Spot>) = self.spots_on(bar, me).into_iter().unzip();
         spots.extend(self.ghosts_on(bar).into_iter().map(|g| Spot { now: room(&g.key), ..g.spot }));
-        strips.into_iter().zip(closed_rows(&spots, SNAP as i32)).collect()
+        strips.into_iter().zip(closed_rows(&spots, NEAR)).collect()
     }
 
     /// Whether the device `key` is on a widget now, also while it pops out.
@@ -5016,7 +5120,8 @@ impl App {
         let ghost = |key: String, lay: Layout| (lay.side == SIDE_FREE).then(|| Ghost { key: key.into(), spot: Spot::of(&lay, 0) });
         let mut list: Vec<Ghost> = keys
             .iter()
-            .filter(|k| !self.on_a_widget(k))
+            // (The main widget with nothing left in it is as good as away, however wide it was drawn last.)
+            .filter(|k| !self.on_a_widget(k) || self.split_home.as_deref() == Some(k.as_str()) && !self.visible().iter().any(|s| s.key == **k) && float::is_out(self, self.strip))
             .filter_map(|k| {
                 if self.split_home.as_deref() == Some(k.as_str()) && (bar == self.taskbar || self.mirroring) {
                     return ghost(SETTINGS_KEY.into(), self.main_layout());
@@ -5027,12 +5132,22 @@ impl App {
             })
             .collect();
         let root = format!("{}\\", self.sensor_key(bar));
-        for (key, width) in places::away(SETTINGS_KEY) {
+        // Every reading with a place that is not there, whenever it went (also before this start), and what
+        // was noted as gone. (The devices are above.)
+        let mut away = places::away(SETTINGS_KEY);
+        let saved = places::all(SETTINGS_KEY).into_iter().map(|p| p.0).filter(|k| k.strip_prefix(&root).is_some_and(|n| !n.starts_with("dev-")));
+        for key in saved {
+            if !away.iter().any(|a| a.0 == key) {
+                away.push((key, 0));
+            }
+        }
+        for (key, width) in away {
             if !key.strip_prefix(&root).is_some_and(|n| !n.contains('\\')) {
                 continue;
             }
             if !self.sensor_strips.iter().any(|m| m.0 == bar && *self.sensor_strip_key(m.1) == *key && self.view(m.1).is_some_and(|v| !v.gone && v.size.cx > 1)) {
-                if !list.iter().any(|g| *g.key == *key)
+                if !places::closed(&key)
+                    && !list.iter().any(|g| *g.key == *key)
                     && let Some(mut g) = load_layout_at(&key, &look).and_then(|lay| ghost(key, lay))
                 {
                     g.spot.was = if g.spot.was > 0 { g.spot.was } else { width };
@@ -9135,14 +9250,18 @@ impl App {
     /// The gaps of the widgets that are away are closed for good: those of `these` widgets that slid into
     /// them keep the place they have now.
     fn close_for_good(&mut self, these: impl Fn(HWND) -> bool) {
-        let away = places::away(SETTINGS_KEY);
-        if away.is_empty() {
+        self.ghosts.borrow_mut().clear();
+        let mut gone: Vec<String> = places::away(SETTINGS_KEY).into_iter().map(|a| a.0).collect();
+        let bars = std::iter::once(self.taskbar).chain(self.mirrors.iter().map(|m| m.0)).filter(|&b| !self.follows_main(b));
+        let readings = bars.flat_map(|b| self.ghosts_on(b)).map(|g| g.key.to_string()).filter(|k| k != SETTINGS_KEY && !k.contains("\\dev-"));
+        gone.extend(readings);
+        gone.sort();
+        gone.dedup();
+        if gone.is_empty() {
             return;
         }
-        self.ghosts.borrow_mut().clear();
-        let gone: Vec<String> = away.iter().map(|a| a.0.clone()).collect();
         self.keep_closed(&gone, these);
-        away.iter().for_each(|(k, _)| places::back(SETTINGS_KEY, k));
+        gone.iter().for_each(|k| places::close(SETTINGS_KEY, k));
         self.ghosts.borrow_mut().clear();
     }
 
@@ -9165,7 +9284,7 @@ impl App {
             if spots.iter().all(|s| s.now != 0) {
                 continue;
             }
-            let row = closed_rows(&spots, SNAP as i32);
+            let row = closed_rows(&spots, NEAR);
             for (i, (spot, free_x)) in spots.into_iter().zip(row).enumerate() {
                 let width = if spot.now > 0 { spot.now } else { spot.was };
                 if spot.now == 0 || (free_x, width) == (spot.free_x, spot.was) {
@@ -9177,13 +9296,7 @@ impl App {
                         self.note_layout(h, true, place);
                     }
                 } else if let Some(g) = ghosts.get(i - strips.len()).filter(|_| free_x != spot.free_x) {
-                    if *g.key == *SETTINGS_KEY {
-                        self.note_layout(self.strip, true, place);
-                    } else if let Some(mut lay) = load_layout_at(&g.key, &self.main_look()) {
-                        place(&mut lay);
-                        save_layout(&g.key, &lay);
-                        self.sensor_lays.borrow_mut().remove(&g.key);
-                    }
+                    self.note_ghost(&g.key, place);
                 }
             }
         }
@@ -13887,6 +14000,13 @@ fn bar_scale(bar: HWND) -> f32 {
 
 /// Widgets closer than this (px before scaling) to each other or to the end of their gap join it.
 const SNAP: f32 = 10.0;
+
+/// Up to here (unscaled px) a widget is beside the next one, or at an end: more than what closes up by
+/// itself, and as far as a dragged one is pulled in.
+const NEAR: i32 = (SNAP * 2.5) as i32;
+
+/// The most room a widget that is away and whose width was never saved can have taken (unscaled px).
+const UNKNOWN_WIDTH: i32 = 120;
 /// The small gap between the first or last widget and the end of the taskbar (dips).
 const END_GAP: f32 = 6.0;
 
@@ -14206,35 +14326,43 @@ struct Ghost {
 }
 
 /// The `free_x` each of `spots` has now. The saved places say which ones stood side by side (up to
-/// `snap` apart), with the widths they had then: those stay side by side, also when one gets wider or
-/// narrower, or goes away, as long as it is. One that stood apart stays where it was put. All of them are
+/// `near` apart), with the widths they had then: those stay side by side, without a hole, also when one gets
+/// wider or narrower, or goes away, as long as it is. One that stood apart stays where it was put. All of them are
 /// counted from what holds them: the clock (a negative free_x: -1 - px), the left end or the icons.
-fn closed_rows(spots: &[Spot], snap: i32) -> Vec<i32> {
+fn closed_rows(spots: &[Spot], near: i32) -> Vec<i32> {
     let held = |s: &Spot| (s.dock, s.dock == 0 && s.free_x < 0);
     let dist = |s: &Spot| if held(s).1 { -1 - s.free_x } else { s.free_x };
     let mut out: Vec<i32> = spots.iter().map(|s| s.free_x).collect();
     let mut order: Vec<usize> = (0..spots.len()).filter(|&i| !matches!(spots[i].dock, DOCK_BEFORE | DOCK_AFTER)).collect();
     // Of two at one place the one that is away comes first: the other has slid there.
     order.sort_by_key(|&i| (held(&spots[i]), dist(&spots[i]), spots[i].now > 0));
-    // The one before: what holds it, where it ended when saved, where it ends now, whether its width
-    // then is known, and if it is away and its width known, where it began when saved and begins now.
-    let mut last: Option<((u32, bool), i32, i32, bool, Option<(i32, i32)>)> = None;
+    // The one before: what holds it, where it ended when saved, where it ends now, and if it is away and
+    // its width known, where it began when saved and begins now.
+    let mut last: Option<((u32, bool), i32, i32, Option<(i32, i32)>)> = None;
+    // Where the ones that are there ended when saved.
+    let mut there = 0;
     for (n, &i) in order.iter().enumerate() {
         let (s, d) = (&spots[i], dist(&spots[i]));
-        // One of unknown width that is away was as wide as the next one there (as saved: it must not
-        // depend on how wide that one happens to be now).
-        let next = || order[n..].iter().map(|&k| &spots[k]).find(|k| held(k) == held(s) && k.now > 0).map_or(0, |k| if k.was > 0 { k.was } else { k.now });
+        if last.is_some_and(|l| l.0 != held(s)) {
+            (last, there) = (None, 0);
+        }
+        // One of unknown width that is away reached up to the next one, or was as wide as the next one
+        // there (as saved: it must not depend on how wide that one happens to be now).
+        let next = || {
+            let mut after = order[n + 1..].iter().map(|&k| &spots[k]).filter(|k| held(k) == held(s));
+            let room = after.clone().map(|k| dist(k) - d).find(|&r| r > 0).filter(|&r| r <= UNKNOWN_WIDTH);
+            room.unwrap_or_else(|| after.find(|k| k.now > 0).map_or(0, |k| if k.was > 0 { k.was } else { k.now }))
+        };
         let was = if s.was > 0 { s.was } else if s.now > 0 { s.now } else { next() };
-        let beside = last.filter(|&(by, end, ..)| by == held(s) && d - end <= snap);
-        let (at, edge) = match beside {
-            Some((_, end, edge, ..)) if s.now <= 0 && d < end - snap => {
+        let (at, edge) = match last.filter(|l| d - l.1 <= near) {
+            Some((_, end, edge, _)) if s.now <= 0 && d < end - near => {
                 // Away, and another one stands in its place since.
                 out[i] = if held(s).1 { -1 - (d + edge - end).max(0) } else { (d + edge - end).max(0) };
                 continue;
             }
             // Put into the empty place of one that is away, apart from those there: it stays.
-            Some((.., Some((from, at)))) if s.now > 0 && d - from > snap && beside.is_some_and(|b| d < b.1 - snap) => (d + at - from, d + at - from),
-            Some((_, end, edge, known, _)) => ((edge + if known { (d - end).max(0) } else { d - end }).max(0), edge),
+            Some((_, end, _, Some((from, at)))) if s.now > 0 && d - from > near && d - there > near && d < end - near => (d + at - from, d + at - from),
+            Some((_, _, edge, _)) => (edge, edge),
             None => (d, d),
         };
         out[i] = if held(s).1 { -1 - at } else { at };
@@ -14243,7 +14371,52 @@ fn closed_rows(spots: &[Spot], snap: i32) -> Vec<i32> {
             -1 => at + was,
             now => at + now,
         };
-        last = Some((held(s), d + was, ends, s.was > 0 || s.now <= 0, (s.now <= 0 && s.was > 0).then_some((d, if s.now == 0 { edge } else { at }))));
+        if s.now > 0 {
+            there = there.max(d + was);
+        }
+        last = Some((held(s), d + was, ends, (s.now <= 0 && s.was > 0).then_some((d, if s.now == 0 { edge } else { at }))));
+    }
+    out
+}
+
+/// Places saved before this was told apart: the widgets that stand in the row at the clock are counted
+/// from there, not from the left end, also when a widget between them is away. For each of `spots` its new
+/// `free_x` and width, if they change. In the row is one up to `near` from the one before it, or up to
+/// `UNKNOWN_WIDTH` from the start of one that is away and whose width was not saved: it reached up to here.
+/// `from`: where the stretch at the clock starts, `end`: the clock.
+fn docked_rows(spots: &[Spot], from: i32, end: i32, near: i32) -> Vec<Option<(i32, i32)>> {
+    let mut out = vec![None; spots.len()];
+    let clock = |s: &Spot| s.free_x < 0;
+    let width = |s: &Spot| if s.was > 0 { s.was } else { s.now.max(0) };
+    let dist = |s: &Spot| if clock(s) { -1 - s.free_x } else { end - s.free_x - width(s) };
+    let mut order: Vec<usize> = (0..spots.len()).filter(|&i| spots[i].dock == 0 && (clock(&spots[i]) || spots[i].free_x >= from)).collect();
+    order.sort_by_key(|&i| (dist(&spots[i]), spots[i].now > 0));
+    let mut edge = 0;
+    // One in the row whose width is not known, and where it starts.
+    let mut open: Option<(usize, i32)> = None;
+    for i in order {
+        let (s, d) = (&spots[i], dist(&spots[i]));
+        let reached = open.filter(|o| d - o.1 <= UNKNOWN_WIDTH);
+        let in_row = d - edge <= near || reached.is_some();
+        if let Some((k, at)) = reached.filter(|o| d > o.1) {
+            let free_x = out[k].map_or(spots[k].free_x, |o: (i32, i32)| o.0);
+            out[k] = Some((free_x, d - at));
+            open = None;
+        }
+        if width(s) > 0 {
+            if in_row && !clock(s) {
+                out[i] = Some((-1 - d.max(0), width(s)));
+            }
+            if in_row || clock(s) {
+                edge = edge.max(d + width(s));
+            }
+        } else if in_row && clock(s) {
+            open = Some((i, d));
+        } else if !clock(s) && d - edge <= UNKNOWN_WIDTH && d > edge {
+            // Counted from the left end: it reached from here to the one before.
+            out[i] = Some((-1 - edge, d - edge));
+            edge = d;
+        }
     }
     out
 }
@@ -15806,7 +15979,7 @@ mod tests {
     /// a widget standing apart stays, and without a device away nothing moves.
     /// (free_x, width when saved, width now) of widgets counted from the clock.
     fn row(spots: &[(i32, i32, i32)]) -> Vec<i32> {
-        closed_rows(&spots.iter().map(|&(free_x, was, now)| Spot { free_x, dock: 0, was, now }).collect::<Vec<_>>(), 10)
+        closed_rows(&spots.iter().map(|&(free_x, was, now)| Spot { free_x, dock: 0, was, now }).collect::<Vec<_>>(), NEAR)
     }
 
     #[test]
@@ -15816,14 +15989,15 @@ mod tests {
         assert_eq!(row(&[(-4, 59, 47), (-63, 44, 44)]), [-4, -51]);
         // Wider (a bolt, "Full"): those on its left make room, all the way.
         assert_eq!(row(&[(-4, 59, 75), (-63, 44, 44), (-107, 60, 60)]), [-4, -79, -123]);
-        // A small gap the user left stays as it is.
-        assert_eq!(row(&[(-4, 59, 47), (-69, 44, 44)]), [-4, -57]);
+        // A few px left between them close.
+        assert_eq!(row(&[(-4, 59, 47), (-69, 44, 44)]), [-4, -51]);
+        assert_eq!(row(&[(-4, 59, 47), (-83, 44, 44)]), [-4, -51]);
         // Its own width moves nothing but those beside it.
         assert_eq!(row(&[(-4, 59, 59), (-63, 44, 80)]), [-4, -63]);
         // From the left end the same, the other way round.
         assert_eq!(row(&[(6, 59, 47), (65, 44, 44)]), [6, 53]);
         // So from the icons, whichever side of them.
-        let docked = |dock| closed_rows(&[Spot { free_x: 0, dock, was: 59, now: 47 }, Spot { free_x: 59, dock, was: 44, now: 44 }], 10);
+        let docked = |dock| closed_rows(&[Spot { free_x: 0, dock, was: 59, now: 47 }, Spot { free_x: 59, dock, was: 44, now: 44 }], NEAR);
         assert_eq!((docked(AFTER_ICONS), docked(BEFORE_ICONS)), (vec![0, 47], vec![0, 47]));
     }
 
@@ -15901,13 +16075,227 @@ mod tests {
         }
     }
 
+    /// The taskbar of a user as it was saved by 3.1: headset (the main widget, held by the clock, its width
+    /// not known), mouse and microphone (counted from the left end), and add-ons' readings on the left.
+    /// `root` names the devices, so that tests running side by side do not share places.
+    fn saved_bar(root: &str, there: &[(usize, i32)]) -> (App, [HWND; 9]) {
+        let id = root.bytes().fold(0isize, |a, b| a * 31 % 0xFFFF + b as isize);
+        let hs: [HWND; 9] = std::array::from_fn(|i| HWND((0x70000000 + id * 16 + i as isize) as *mut _));
+        let bar = HWND((0x70000000 + id * 16 + 15) as *mut _);
+        let view = |cx| View { size: SIZE { cx, cy: 40 }, scale: 1.0, ..Default::default() };
+        let names = ["headset", "mouse", "mic", "disk", "net", "disk2", "ping", "load", "load2"];
+        let key = |i: usize| format!("{root}:{}", names[i]);
+        let mut app = App { taskbar: bar, strip: hs[0], split_devices: true, split_home: Some(key(0)), side: SIDE_FREE, free_x: -3, free_w: 0, ..Default::default() };
+        app.order = [key(0), key(1), key(2), format!("{root}:buds")].into();
+        app.mv = view(1);
+        for &(i, width) in there {
+            if i < 3 {
+                app.devices.insert(key(i), Tracked { status: DeviceStatus { key: key(i), ..speaker(50) }, seen: Instant::now(), reported: String::new() });
+            }
+            if i == 0 {
+                app.mv = view(width);
+                continue;
+            }
+            app.sensor_strips.push((bar, hs[i]));
+            if i < 3 {
+                app.device_strips.insert(hs[i].0 as isize, key(i));
+            } else {
+                app.sensor_kinds.insert(hs[i].0 as isize, Box::leak(key(i).into_boxed_str()));
+            }
+            app.views.insert(hs[i].0 as isize, view(width));
+        }
+        (app, hs)
+    }
+
+    fn save_bar(root: &str) {
+        let at = |name: String, free_x: i32, width: i32| {
+            save_layout(&format!("{SETTINGS_KEY}\\Sensors\\{name}"), &Layout { side: SIDE_FREE, free_x, width, ..Default::default() });
+        };
+        for (n, x, w) in [("mouse", 1589, 70), ("mic", 1527, 62), ("buds", -47, 0)] {
+            at(format!("dev-{root}:{n}"), x, w);
+        }
+        for (n, x, w) in [("disk", 6, 85), ("net", 91, 67), ("disk2", 158, 85), ("ping", 243, 73), ("load", 316, 92), ("load2", 408, 85)] {
+            at(format!("{root}:{n}"), x, w);
+        }
+    }
+
+    /// The widgets away from the taskbar, read again. (The tests share the settings: only this one's.)
+    fn own_ghosts(app: &App) -> usize {
+        let root = app.split_home.as_deref().and_then(|h| h.split(':').next()).unwrap_or_default().to_string();
+        app.ghosts.borrow_mut().clear();
+        let mut list = app.ghosts_on(app.taskbar);
+        list.retain(|g| *g.key == *SETTINGS_KEY || g.key.contains(&format!("{root}:")));
+        app.ghosts.borrow_mut().insert(app.taskbar.0 as isize, (Instant::now(), list.clone()));
+        list.iter().filter(|g| *g.key != *SETTINGS_KEY && !g.key.contains("dev-")).count()
+    }
+
+    const ALL_THERE: [(usize, i32); 9] = [(0, 82), (1, 70), (2, 62), (3, 85), (4, 67), (5, 85), (6, 73), (7, 92), (8, 85)];
+
+    /// (left, right) of the widgets `of` on a taskbar 1920 wide whose clock starts at 1743.
+    fn stand(app: &App, hs: &[HWND], of: &[usize]) -> Vec<(i32, i32)> {
+        own_ghosts(app);
+        let spots = app.hand_spots(app.taskbar, RECT { left: 0, top: 0, right: 1920, bottom: 48 }, 1743, None);
+        of.iter().map(|&i| spots.iter().find(|s| s.0 == hs[i]).map(|s| (s.1.unwrap(), s.1.unwrap() + s.2)).unwrap_or_else(|| panic!("{i} of {of:?} not in {spots:?}, {}", app.saved_layout_of(hs[i]).side))).collect()
+    }
+
+    #[test]
+    fn the_others_close_up_when_the_headset_goes() {
+        save_bar("gone");
+        let (app, hs) = saved_bar("gone", &ALL_THERE[1..]);
+        // 3.1 saved them so that nothing closes; gone through once, they do.
+        assert_eq!(stand(&app, &hs, &[1, 2]), [(1589, 1659), (1527, 1589)]);
+        let left = stand(&app, &hs, &[3, 4, 5, 6, 7, 8]);
+        let mut app = app;
+        assert!(dock(&mut app));
+        assert_eq!(stand(&app, &hs, &[1, 2]), [(1671, 1741), (1609, 1671)]);
+        // A second time nothing is left to do, and the left row stays where it is.
+        assert!(!dock(&mut app));
+        assert_eq!(stand(&app, &hs, &[3, 4, 5, 6, 7, 8]), left);
+        // Back: the same order, and as before beside it, as wide as it is now.
+        let place = (app.free_x, app.free_w);
+        let status = DeviceStatus { key: "gone:headset".into(), ..speaker(50) };
+        app.devices.insert(status.key.clone(), Tracked { status, seen: Instant::now(), reported: String::new() });
+        for width in [82, 47, 95] {
+            app.mv.size.cx = width;
+            app.ghosts.borrow_mut().clear();
+            assert_eq!(stand(&app, &hs, &[0, 1, 2]), [(1741 - width, 1741), (1671 - width, 1741 - width), (1609 - width, 1671 - width)], "{width}");
+        }
+        // Gone again, before the main widget is drawn anew: it is as wide as it was, with nothing in it.
+        app.devices.remove("gone:headset");
+        app.shown.push(("gone:headset".into(), Default::default()));
+        app.ghosts.borrow_mut().clear();
+        assert_eq!(stand(&app, &hs, &[1, 2]), [(1671, 1741), (1609, 1671)]);
+        // Started without it: closed up from the start.
+        let (mut app, hs) = saved_bar("gone", &ALL_THERE[1..]);
+        (app.free_x, app.free_w) = place;
+        assert_eq!(stand(&app, &hs, &[1, 2]), [(1671, 1741), (1609, 1671)]);
+    }
+
+    fn dock(app: &mut App) -> bool {
+        app.dock_saved(app.taskbar, &(with_ends(Vec::new(), 1743, 6), 1743))
+    }
+
+    /// Each of the three, and two at a time: no hole, the order stays, and back it is as it was.
+    #[test]
+    fn whichever_widgets_go_the_others_close_up_and_open_again() {
+        save_bar("each");
+        let (mut app, hs) = saved_bar("each", &ALL_THERE);
+        dock(&mut app);
+        let place = (app.free_x, app.free_w);
+        let all = [(1659, 1741), (1589, 1659), (1527, 1589)];
+        assert_eq!(stand(&app, &hs, &[0, 1, 2]), all);
+        for gone in [&[0][..], &[1], &[2], &[0, 1], &[0, 2], &[1, 2]] {
+            let there: Vec<(usize, i32)> = ALL_THERE.into_iter().filter(|t| !gone.contains(&t.0)).collect();
+            let (mut app, hs) = saved_bar("each", &there);
+            (app.free_x, app.free_w) = place;
+            let mut end = 1741;
+            for &(i, w) in there.iter().filter(|t| t.0 < 3) {
+                assert_eq!(stand(&app, &hs, &[i]), [(end - w, end)], "{gone:?} away: {i}");
+                end -= w;
+            }
+            let (mut app, hs) = saved_bar("each", &ALL_THERE);
+            (app.free_x, app.free_w) = place;
+            assert_eq!(stand(&app, &hs, &[0, 1, 2]), all);
+        }
+    }
+
+    /// A reading switched off before this start leaves no hole either. Once the user puts the others
+    /// somewhere while it is away, they stay just there.
+    #[test]
+    fn a_reading_that_is_away_from_the_start_leaves_no_hole() {
+        save_bar("start");
+        let there: Vec<(usize, i32)> = ALL_THERE.into_iter().filter(|t| t.0 != 6).collect();
+        let (mut app, hs) = saved_bar("start", &there);
+        assert_eq!(own_ghosts(&app), 1);
+        assert_eq!(stand(&app, &hs, &[3, 4, 5, 7, 8]), [(6, 91), (91, 158), (158, 243), (243, 335), (335, 420)]);
+        let ping = format!("{SETTINGS_KEY}\\Sensors\\start:ping");
+        places::close(SETTINGS_KEY, &ping);
+        app.note_layout(hs[7], true, |l| l.free_x = 320);
+        assert_eq!(own_ghosts(&app), 0);
+        assert_eq!(stand(&app, &hs, &[7]), [(320, 412)]);
+        places::back(SETTINGS_KEY, &ping);
+        assert!(!places::closed(&ping));
+    }
+
+    /// Readings change their width by themselves, several at once: at both ends the row stays closed.
+    #[test]
+    fn readings_that_change_their_width_leave_no_holes() {
+        save_bar("wide");
+        let (mut app, hs) = saved_bar("wide", &ALL_THERE);
+        dock(&mut app);
+        // Two readings are put in the row at the clock, left of the microphone.
+        for (h, x, w) in [(hs[7], -1 - 216, 92), (hs[8], -1 - 308, 85)] {
+            app.note_layout(h, true, |l| (l.free_x, l.width) = (x, w));
+        }
+        for turn in 0..40 {
+            let wide = |i: usize| ALL_THERE[i].1 + [0, 7, -9, 14, -22, 30, -15, 3][(turn * 3 + i * 5) % 8];
+            for i in 1..9 {
+                app.view_mut(hs[i]).unwrap().size.cx = wide(i);
+            }
+            app.mv.size.cx = wide(0);
+            let mut end = 1741;
+            for i in [0, 1, 2, 7, 8] {
+                assert_eq!(stand(&app, &hs, &[i]), [(end - wide(i), end)], "right {i}, {turn}");
+                end -= wide(i);
+            }
+            let mut from = 6;
+            for i in 3..7 {
+                assert_eq!(stand(&app, &hs, &[i]), [(from, from + wide(i))], "left {i}, {turn}");
+                from += wide(i);
+            }
+        }
+    }
+
+    #[test]
+    fn what_stands_in_the_row_at_the_clock_is_held_by_it() {
+        let at = |free_x, was, now| Spot { free_x, dock: 0, was, now };
+        let docked = |spots: &[Spot]| docked_rows(spots, 6, 1743, NEAR);
+        // Far apart, on purpose: also with the headset away.
+        assert_eq!(docked(&[at(-3, 82, 0), at(1500, 70, 70)]), [None, None]);
+        assert_eq!(docked(&[at(-3, 0, 0), at(1500, 70, 70)]), [None, None]);
+        assert_eq!(docked(&[at(6, 85, 85), at(91, 67, 67)]), [None, None]);
+        // Beside the empty place of one whose width is known, and 20 px from it.
+        assert_eq!(docked(&[at(-3, 82, 0), at(1589, 70, 70)]), [None, Some((-85, 70))]);
+        assert_eq!(docked(&[at(-3, 62, 0), at(1589, 70, 70)]), [None, Some((-85, 70))]);
+        assert_eq!(docked(&[at(-3, 40, 0), at(1589, 70, 70)]), [None, None]);
+        // At the clock itself; and the one in the middle away, its width not known.
+        assert_eq!(docked(&[at(1660, 70, 70)]), [Some((-14, 70))]);
+        assert_eq!(docked(&[at(-3, 82, 82), at(1589, 0, 0), at(1527, 62, 62)]), [None, Some((-85, 70)), Some((-155, 62))]);
+        // Icons at the left: those before them are not at the clock.
+        assert_eq!(docked_rows(&[at(-3, 82, 82), at(1589, 70, 70)], 1600, 1743, NEAR), [None, None]);
+    }
+
+    /// Let go beside one that the clock holds, it is held by the clock too; apart from it, it is not.
+    #[test]
+    fn a_widget_beside_one_at_the_clock_is_docked() {
+        save_bar("beside");
+        let (mut app, hs) = saved_bar("beside", &ALL_THERE);
+        (app.free_x, app.free_w) = (-3, 82);
+        let stand_at = |app: &App| -> Vec<(HWND, i32, i32)> {
+            let mut all: Vec<_> = stand(app, &hs, &[0, 1, 2, 3]).into_iter().zip([0, 1, 2, 3]).map(|((a, b), i)| (hs[i], a, b - a)).collect();
+            all.sort_by_key(|m| m.1);
+            all
+        };
+        let now = stand_at(&app);
+        assert!(app.dock_beside(&now, 1.0) && !app.dock_beside(&now, 1.0));
+        assert_eq!([1, 2, 3].map(|i| app.saved_layout_of(hs[i]).free_x), [-85, -155, 6]);
+        app.note_layout(hs[2], true, |l| l.free_x = 1400);
+        let now = stand_at(&app);
+        assert!(!app.dock_beside(&now, 1.0));
+        // And it stays there when the headset goes.
+        app.mv.size.cx = 1;
+        app.ghosts.borrow_mut().clear();
+        app.devices.remove("beside:headset");
+        assert_eq!(stand(&app, &hs, &[1, 2]), [(1671, 1741), (1400, 1462)]);
+    }
+
     #[test]
     fn one_put_away_from_the_others_stays_there() {
         for (was, now) in [(59, 59), (59, 40), (59, 0), (59, 75), (0, 59), (0, 40), (0, 0)] {
-            // 20 px apart, far away, and on the left side of the taskbar.
+            // Far away, and on the left side of the taskbar.
             assert_eq!(row(&[(-4, was, now), (-250, 44, 44), (300, 44, 44)])[1..], [-250, 300], "{was} {now}");
         }
-        assert_eq!(row(&[(-4, 59, 40), (-83, 44, 44)])[1], -83);
+        assert_eq!(row(&[(-4, 59, 40), (-93, 44, 44)])[1], -93);
         // Put there while another one is away, on a part of its room: not pulled in either.
         assert_eq!(row(&[(-4, 44, 44), (-48, 75, 0), (-88, 44, 44)]), [-4, -48, -88]);
         // Beside one that is away and whose width is not known, the mouse keeps its place on the cable
@@ -15916,11 +16304,11 @@ mod tests {
             assert_eq!(row(&[(-3, 44, 44), (-47, 0, 0), (-85, 72, now)])[2], -47, "{now}");
         }
         assert_eq!(row(&[(-3, 44, 59), (-47, 0, 0), (-85, 72, 72)])[2], -62);
-        // Places of earlier versions (no widths) are kept as they are, holes too.
-        assert_eq!(row(&[(-4, 0, 47), (-63, 0, 44), (-120, 0, 60)]), [-4, -63, -120]);
+        // Places of earlier versions (no widths): small holes close, others stay.
+        assert_eq!(row(&[(-4, 0, 47), (-63, 0, 44), (-140, 0, 60)]), [-4, -51, -140]);
         // Those next to the icons are no neighbours of those at the clock.
         let two = [Spot { free_x: -4, dock: 0, was: 59, now: 40 }, Spot { free_x: 59, dock: AFTER_ICONS, was: 44, now: 44 }];
-        assert_eq!(closed_rows(&two, 10), [-4, 59]);
+        assert_eq!(closed_rows(&two, NEAR), [-4, 59]);
     }
 
     /// Full waits for the end of the charging animation, but only for that; unplugging does not wait.
