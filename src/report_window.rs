@@ -595,12 +595,30 @@ fn feedback_texts() -> (String, String) {
     (report::feedback_title(&notes), report::feedback_body(&name, &notes, device.as_ref(), &report::windows_build(), &crate::install::version_label()))
 }
 
+// Log lines end with LF. tail(1) skips that partial line and returns an empty string.
+fn feedback_ready(scanned: bool, notes: &str, log: &std::path::Path) -> bool {
+    scanned && notes.trim().chars().count() >= FEEDBACK_MIN && log.metadata().is_ok_and(|m| m.is_file() && m.len() > 0)
+}
+
+#[test]
+fn feedback_accepts_a_log_ending_with_newline() {
+    let path = std::env::temp_dir().join(format!("bh-feedback-test-{}.txt", std::process::id()));
+    let notes = "a".repeat(FEEDBACK_MIN);
+    std::fs::write(&path, "").unwrap();
+    assert!(!feedback_ready(true, &notes, &path));
+    std::fs::write(&path, "log line\n").unwrap();
+    assert!(feedback_ready(true, &notes, &path));
+    assert!(!feedback_ready(false, &notes, &path));
+    assert!(!feedback_ready(true, " ", &path));
+    std::fs::remove_file(path).unwrap();
+}
+
 fn update_preview() {
     if feedback() {
         let (title, body) = feedback_texts();
         set_text(IDC_PREVIEW, &format!("{title}\n\n{body}").replace('\n', "\r\n"));
         let (notes, _, _) = feedback_fields();
-        enable(IDC_SEND, scanned() && notes.trim().chars().count() >= FEEDBACK_MIN && !crate::applog::tail(1).is_empty());
+        enable(IDC_SEND, feedback_ready(scanned(), &notes, &crate::applog::path()));
         return;
     }
     let (r, _) = current();
