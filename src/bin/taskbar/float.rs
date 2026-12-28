@@ -1613,7 +1613,16 @@ fn hover_part(hwnd: HWND, pt: POINT) {
         f.parts.iter().find(|p| unsafe { PtInRect(&p.1, here) }.as_bool()).map(|p| (p.clone(), f.at))
     });
     let now = part.as_ref().map(|p| (h, p.0.0.clone()));
-    addon_host::wheel_for(device_under(h, pt).as_deref(), part.as_ref().and_then(|p| drawn::owner(&p.0.0)));
+    let mut bounds = part.as_ref().map_or(RECT::default(), |((_, r), at)| RECT { left: at.x + r.left, top: at.y + r.top, right: at.x + r.right, bottom: at.y + r.bottom });
+    unsafe {
+        let mut first = POINT { x: bounds.left, y: bounds.top };
+        let mut last = POINT { x: bounds.right, y: bounds.bottom };
+        if ScreenToClient(hwnd, &mut first).as_bool() && ScreenToClient(hwnd, &mut last).as_bool() {
+            bounds = RECT { left: first.x, top: first.y, right: last.x, bottom: last.y };
+        } else { bounds = RECT::default(); }
+    }
+    let main = with_app(|a| a.main).unwrap_or_default();
+    addon_host::wheel_for(device_under(h, pt).as_deref(), part.as_ref().and_then(|p| drawn::owner(&p.0.0)), hwnd, bounds, main);
     if HOVERED.with_borrow(|was| *was == now) {
         return;
     }
@@ -2739,7 +2748,7 @@ const MENU_ROWS: usize = 41;
 
 /// The right-click menu of a loose widget, or (`taskbar`) of one an add-on draws on the taskbar,
 /// with the add-on's own `rows`.
-fn ask(owner: HWND, locked: bool, rows: &[(&'static str, drawn::Row)]) -> usize {
+fn ask(main: HWND, owner: HWND, over_game: bool, locked: bool, rows: &[(&'static str, drawn::Row)]) -> usize {
     unsafe {
         let Ok(m) = CreatePopupMenu() else { return 0 };
         let mut icons = ui::MenuIcons::owner_drawn();
@@ -2758,16 +2767,26 @@ fn ask(owner: HWND, locked: bool, rows: &[(&'static str, drawn::Row)]) -> usize 
         add(MENU_DASHBOARD, "Dashboard...", ui::glyph::DASHBOARD, false);
         let mut pt = POINT::default();
         let _ = GetCursorPos(&mut pt);
-        let _ = SetForegroundWindow(owner);
+        let foreground = if over_game { take_foreground(main) } else { let _ = SetForegroundWindow(owner); GetForegroundWindow() == owner };
         let modern = ui::ModernMenu::apply(m, &icons, owner, menu_surface(menu_theme()));
         MENU_UP.store(true, std::sync::atomic::Ordering::Relaxed);
-        let id = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, None, owner, None);
+        let start = Instant::now();
+        let (mut id, input) = menu_session::track_simple(m, owner, pt);
+        let elapsed = start.elapsed();
+        let retry = retry_game_menu(over_game, false, id, elapsed, input);
+        if over_game { batteryhub::applog::info("menu", &format!("game path=addon foreground={foreground} duration_ms={} reopened={retry}", elapsed.as_millis())); }
+        if retry {
+            let foreground = take_foreground(main);
+            let start = Instant::now();
+            (id, _) = menu_session::track_simple(m, main, pt);
+            batteryhub::applog::info("menu", &format!("game path=addon-retry foreground={foreground} duration_ms={} reopened=false", start.elapsed().as_millis()));
+        }
         MENU_UP.store(false, std::sync::atomic::Ordering::Relaxed);
         // So that a click elsewhere closes the next menu too (Windows' own advice for TrackPopupMenu).
         let _ = PostMessageW(Some(owner), WM_NULL, WPARAM(0), LPARAM(0));
         drop(modern);
         let _ = DestroyMenu(m);
-        id.0 as usize
+        id
     }
 }
 
@@ -2791,9 +2810,11 @@ pub(super) fn drawn_menu(strip: HWND) -> bool {
     };
     let Some((main, slot)) = with_app(|a| Some((a.main, *a.sensor_kinds.get(&(strip.0 as isize))?))).flatten() else { return true };
     let Some(id) = drawn::owner(slot) else { return false };
-    let owner = unsafe { menu_owner(main, Some(strip)) };
+    let bar = with_app(|a| a.bar_of(strip)).unwrap_or_default();
+    let over_game = menu_over_game(full_screen_app_running(), menu_covering_window(bar));
+    let owner = if over_game { main } else { unsafe { menu_owner(main, Some(strip)) } };
     let (rows, locked) = (drawn::menu_of(std::iter::once(slot)), sections::locked(id));
-    match ask(owner, locked, &rows) {
+    match ask(main, owner, over_game, locked, &rows) {
         MENU_ALL => return false,
         MENU_LOCK => drop(batteryhub::addons::store::set(id, "Lock", if locked { "0" } else { "1" })),
         MENU_DASHBOARD => open_dashboard(),

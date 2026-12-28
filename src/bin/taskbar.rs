@@ -7703,8 +7703,10 @@ impl App {
             let look = settings::dashboard_look(SETTINGS_KEY);
             if look.appearance == settings::Appearance::Taskbar {
                 let light = ui::taskbar_is_light();
-                self.card_theme = Some(if light { batteryhub::gui::Theme::light() } else { batteryhub::gui::Theme::dark() });
-                self.card_taskbar_colors = Some(taskbar_card_colors(&bar_pixels(self.bar_of(strip)), light));
+                let colors = taskbar_card_colors(&bar_pixels(self.bar_of(strip)), light);
+                let bg = if self.grey_card { if light { rgb(249,249,249) } else { rgb(44,44,44) } } else { colors.0 };
+                self.card_theme = Some(batteryhub::gui::Theme::for_look(&look, light).for_card_background(bg));
+                self.card_taskbar_colors = Some(colors);
             } else {
                 self.card_theme = Some(menu_theme());
                 self.card_taskbar_colors = None;
@@ -7896,7 +7898,7 @@ impl App {
     /// between the two is crossed in a moment); TIMER_AWAY then watches where it is.
     fn leave_strip(&mut self) {
         self.tracking = false;
-        addon_host::wheel_for(None, None);
+        addon_host::wheel_target(String::new());
         // The mouse is off the strip: drop the highlight. A hover card (and a clicked card in the
         // "mouse leaves" mode) gets the away timer; the default clicked card waits for a click.
         self.set_hovered(HWND::default(), None);
@@ -8570,7 +8572,14 @@ impl App {
         let hit = self.view(on).and_then(|v| v.hits.iter().find(|h| x >= h.0 && x < h.1).map(|h| (h.2, h.0, h.1)));
         let device = hit.and_then(|h| self.strip_device(on, h.0)).map(|d| d.key);
         let slot = self.sensor_kinds.get(&(on.0 as isize)).copied();
-        addon_host::wheel_for(device.as_deref(), slot.and_then(drawn::owner));
+        // wheel_for requests leave before any card/highlight early return.
+        let mut wheel_bounds = RECT::default();
+        let _ = unsafe { GetClientRect(on, &mut wheel_bounds) };
+        if let Some((_, from, to)) = hit {
+            if vertical { wheel_bounds.top = from; wheel_bounds.bottom = to; }
+            else { wheel_bounds.left = from; wheel_bounds.right = to; }
+        }
+        addon_host::wheel_for(device.as_deref(), slot.and_then(drawn::owner), on, wheel_bounds, self.main);
         // What an add-on draws whole gets a highlight and/or hover card only when its manifest asks for them.
         let whole_slot = slot.filter(|&s| whole(s));
         let wants_glow = whole_slot.is_none_or(drawn::highlights);
@@ -10986,18 +10995,57 @@ fn full_screen_app_running() -> bool {
     unsafe { SHQueryUserNotificationState() }.is_ok_and(|s| s == QUNS_BUSY || s == QUNS_RUNNING_D3D_FULL_SCREEN)
 }
 
-/// Makes `window` the foreground window even when another program (a game) holds the focus:
-/// attaches to that program's input thread for the call.
-unsafe fn take_foreground(window: HWND) {
+/// Only attach to Explorer's input thread, never the foreground game's thread.
+unsafe fn take_foreground(window: HWND) -> bool {
     use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
     unsafe {
-        let front = GetWindowThreadProcessId(GetForegroundWindow(), None);
-        let me = GetCurrentThreadId();
-        let attached = front != 0 && front != me && AttachThreadInput(me, front, true).as_bool();
         let _ = SetForegroundWindow(window);
+        if GetForegroundWindow() == window { return true; }
+        let shell = FindWindowW(w!("Shell_TrayWnd"), None).unwrap_or_default();
+        let thread = GetWindowThreadProcessId(shell, None);
+        let me = GetCurrentThreadId();
+        let attached = thread != 0 && thread != me && AttachThreadInput(me, thread, true).as_bool();
         if attached {
-            let _ = AttachThreadInput(me, front, false);
+            let _ = SetForegroundWindow(window);
+            let _ = AttachThreadInput(me, thread, false);
         }
+        GetForegroundWindow() == window
+    }
+}
+
+fn menu_over_game(reported: bool, covering: bool) -> bool { reported || covering }
+fn menu_cover_candidate(visible: bool, iconic: bool, desktop: bool, cloaked: bool, covers_screen: bool, transparent: bool) -> bool {
+    visible && !iconic && !desktop && !cloaked && covers_screen && !transparent
+}
+fn retry_game_menu(over_game: bool, retried: bool, command: usize, duration: std::time::Duration, input: bool) -> bool {
+    over_game && !retried && command == 0 && duration < std::time::Duration::from_millis(250) && !input
+}
+
+/// For menu ownership only: look on the clicked taskbar's monitor, including behind overlays.
+fn menu_covering_window(bar: HWND) -> bool {
+    unsafe extern "system" fn each(window: HWND, data: LPARAM) -> windows::core::BOOL {
+        unsafe {
+            let (screen, found) = &mut *(data.0 as *mut (RECT, bool));
+            let mut r = RECT::default();
+            let mut class = [0u16; 64];
+            let n = GetClassNameW(window, &mut class) as usize;
+            let shell = matches!(String::from_utf16_lossy(&class[..n]).as_str(), "Shell_TrayWnd" | "Shell_SecondaryTrayWnd");
+            let desktop = is_desktop(window) || shell;
+            let reaches = GetWindowRect(window, &mut r).is_ok() && covers(r, *screen);
+            let transparent = GetWindowLongW(window, GWL_EXSTYLE) as u32 & WS_EX_TRANSPARENT.0 != 0;
+            if menu_cover_candidate(IsWindowVisible(window).as_bool(), IsIconic(window).as_bool(), desktop, is_cloaked(window), reaches, transparent) {
+                *found = true;
+                return false.into();
+            }
+            true.into()
+        }
+    }
+    unsafe {
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if !GetMonitorInfoW(MonitorFromWindow(bar, MONITOR_DEFAULTTONEAREST), &mut info).as_bool() { return false; }
+        let mut data = (info.rcMonitor, false);
+        let _ = EnumWindows(Some(each), LPARAM(&mut data as *mut _ as isize));
+        data.1
     }
 }
 
@@ -11095,9 +11143,15 @@ fn fullscreen_over(bar: HWND) -> bool {
 /// What covers the monitor of `bar` lets every click through: another program's overlay (screen
 /// drawing, recording), which sends the taskbar behind it as a full-screen program does.
 fn only_an_overlay(bar: HWND) -> bool {
+    only_an_overlay_filtered(bar, None)
+}
+
+/// The filter is used by the window test to ignore unrelated desktop windows.
+fn only_an_overlay_filtered(bar: HWND, allowed: Option<&[HWND]>) -> bool {
     unsafe extern "system" fn each(window: HWND, list: LPARAM) -> windows::core::BOOL {
         unsafe {
-            let (screen, found) = &mut *(list.0 as *mut (RECT, Option<bool>));
+            let (screen, found, allowed) = &mut *(list.0 as *mut (RECT, Option<bool>, Option<&[HWND]>));
+            if allowed.is_some_and(|windows| !windows.contains(&window)) { return true.into(); }
             let mut r = RECT::default();
             if !IsWindowVisible(window).as_bool() || IsIconic(window).as_bool() || GetWindowRect(window, &mut r).is_err() || !covers(r, *screen) || is_desktop(window) || is_cloaked(window) {
                 return true.into();
@@ -11111,7 +11165,7 @@ fn only_an_overlay(bar: HWND) -> bool {
         if !GetMonitorInfoW(MonitorFromWindow(bar, MONITOR_DEFAULTTONEAREST), &mut info).as_bool() {
             return false;
         }
-        let mut list = (info.rcMonitor, None);
+        let mut list = (info.rcMonitor, None, allowed);
         let _ = EnumWindows(Some(each), LPARAM(&mut list as *mut _ as isize));
         list.1 == Some(true)
     }
@@ -11801,7 +11855,8 @@ fn menu_surface(t: batteryhub::gui::Theme) -> batteryhub::gui::Theme {
         return t;
     }
     let lift = |c| batteryhub::gui::mix(c, t.text, 0.11);
-    batteryhub::gui::Theme { bg: lift(t.bg), button_hover: lift(t.button_hover), stroke: lift(t.stroke), ..t }
+    let t = batteryhub::gui::Theme { bg: lift(t.bg), button_hover: lift(t.button_hover), stroke: lift(t.stroke), ..t };
+    if t.name.is_empty() { t.for_card_background(t.bg) } else { t }
 }
 
 /// The right-click menu of one DPI chip: just "Modify DPI". True when it was chosen.
@@ -13113,10 +13168,12 @@ unsafe fn show_menu_once(
             // Over a full-screen game the taskbar is only summoned: Explorer hides it again as soon
             // as the game is active, and the menu went with it (the click only refreshed the card).
             // Our own window owns the menu then, and takes the focus from the game's thread.
-            let over_game = full_screen_app_running();
+            let bar = with_app(|a| a.bar_of(from.unwrap_or(a.strip))).unwrap_or(taskbar);
+            let over_game = menu_over_game(full_screen_app_running(), menu_covering_window(bar));
+            let mut foreground = false;
             if over_game {
                 owner = main;
-                take_foreground(main);
+                foreground = take_foreground(main);
             } else {
                 let _ = SetForegroundWindow(active);
             }
@@ -13146,7 +13203,20 @@ unsafe fn show_menu_once(
                     Some(refreshed)
                 }
             });
-            let (cmd, reopen) = menu_session::track(menu, owner, origin, bookmark, update);
+            let started = Instant::now();
+            let (mut cmd, mut reopen, input) = menu_session::track(menu, owner, origin, bookmark, update.clone());
+            let elapsed = started.elapsed();
+            let retry = reopen.is_none() && retry_game_menu(over_game, false, cmd, elapsed, input);
+            if over_game {
+                batteryhub::applog::info("menu", &format!("game path=main foreground={foreground} duration_ms={} reopened={retry}", elapsed.as_millis()));
+            }
+            if retry {
+                // Do not call after_menu between attempts: it would reopen the hover card.
+                foreground = take_foreground(main);
+                let started = Instant::now();
+                (cmd, reopen, _) = menu_session::track(menu, owner, origin, None, update);
+                batteryhub::applog::info("menu", &format!("game path=retry foreground={foreground} duration_ms={} reopened=false", started.elapsed().as_millis()));
+            }
             let bookmark = reopen.or_else(|| {
                 (!matches!(cmd, ID_AUTO_UPDATE | ID_SILENT_UPDATE) && menu_continuation(cmd, &devices) != MenuContinuation::Close)
                     .then(|| menu_session::Bookmark::for_submenu(menu, cmd)).flatten()
@@ -15142,6 +15212,14 @@ extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
                 drawn::start(hwnd);
                 LRESULT(0)
             }
+            addon_host::WM_WHEEL_CLEAR => {
+                addon_host::clear_stale_wheel(wp.0);
+                LRESULT(0)
+            }
+            addon_host::WM_WHEEL_ACTION => {
+                addon_host::run_wheel_action();
+                LRESULT(0)
+            }
             WM_POLL_DONE => {
                 let Some(devices) = batteryhub::window_results::take(hwnd, msg, wp) else { return LRESULT(0) };
                 with_app(|a| a.on_result(devices));
@@ -16774,6 +16852,30 @@ mod tests {
     }
 
     #[test]
+    fn menu_detects_a_covering_window_even_when_shell_has_focus() {
+        assert!(menu_over_game(false, true));
+        assert!(menu_over_game(true, false));
+        assert!(!menu_over_game(false, false));
+        assert!(menu_cover_candidate(true, false, false, false, true, false));
+        assert!(!menu_cover_candidate(true, false, false, false, false, false));
+        assert!(!menu_cover_candidate(true, false, false, false, true, true));
+        assert!(!menu_cover_candidate(true, true, false, false, true, false));
+        assert!(!menu_cover_candidate(true, false, true, false, true, false));
+        assert!(!menu_cover_candidate(true, false, false, true, true, false));
+    }
+
+    #[test]
+    fn menu_retries_only_an_unattended_instant_close_once() {
+        use std::time::Duration;
+        assert!(retry_game_menu(true, false, 0, Duration::from_millis(249), false));
+        assert!(!retry_game_menu(true, true, 0, Duration::from_millis(1), false));
+        assert!(!retry_game_menu(true, false, 0, Duration::from_millis(250), false));
+        assert!(!retry_game_menu(true, false, 1, Duration::from_millis(1), false));
+        assert!(!retry_game_menu(true, false, 0, Duration::from_millis(1), true));
+        assert!(!retry_game_menu(false, false, 0, Duration::from_millis(1), false));
+    }
+
+    #[test]
     fn an_overlay_is_not_a_full_screen_but_a_window_under_it_is() {
         use super::*;
         let screen = unsafe {
@@ -16790,9 +16892,11 @@ mod tests {
         };
         let game = window(WINDOW_EX_STYLE(0));
         let overlay = window(WS_EX_TRANSPARENT);
-        assert!(!only_an_overlay(game));
+        // Check real window order and styles, but ignore unrelated full-screen applications.
+        let ours = [game, overlay];
+        assert!(!only_an_overlay_filtered(game, Some(&ours)));
         unsafe { DestroyWindow(game) }.unwrap();
-        assert!(only_an_overlay(overlay));
+        assert!(only_an_overlay_filtered(overlay, Some(&ours)));
         unsafe { DestroyWindow(overlay) }.unwrap();
     }
 

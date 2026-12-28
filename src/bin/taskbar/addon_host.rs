@@ -5,7 +5,7 @@ use std::io::{BufRead, Read as _, Write as _};
 use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicUsize, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 use windows::Data::Json::JsonObject;
@@ -64,13 +64,87 @@ pub(super) fn device_click(key: &str) -> bool {
 }
 
 /// The add-on whose widget the mouse rests on and that has a wheel in its manifest ("" none).
-static WHEEL_ID: Mutex<String> = Mutex::new(String::new());
+#[derive(Clone)]
+struct WheelConfig { id: String, key: i32, command: String, click: Option<String> }
+static WHEEL_CONFIG: Mutex<Option<WheelConfig>> = Mutex::new(None);
+static WHEEL_ACTIONS: Mutex<VecDeque<(String, String)>> = Mutex::new(VecDeque::new());
+pub(super) const WM_WHEEL_ACTION: u32 = WM_APP + 62;
 static WHEEL_ON: AtomicBool = AtomicBool::new(false);
+static WHEEL_TAKEN: AtomicBool = AtomicBool::new(false);
+static WHEEL_GENERATION: AtomicUsize = AtomicUsize::new(0);
+static WHEEL_MAIN: AtomicIsize = AtomicIsize::new(0);
+pub(super) const WM_WHEEL_CLEAR: u32 = WM_APP + 61;
+#[derive(Clone, Copy)]
+struct WheelRegion { window: isize, bounds: RECT }
+static WHEEL_REGION: Mutex<Option<WheelRegion>> = Mutex::new(None);
+
+/// Track leave even when the caller will return early without showing a card.
+pub(super) fn track_wheel_leave(window: HWND) {
+    let mut tme = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: wheel_leave_flags(), hwndTrack: window, dwHoverTime: 0 };
+    let _ = unsafe { TrackMouseEvent(&mut tme) };
+}
+fn wheel_leave_flags() -> windows::Win32::UI::Input::KeyboardAndMouse::TRACKMOUSEEVENT_FLAGS { TME_LEAVE }
+
+fn in_wheel_region(same_window: bool, point: POINT, bounds: RECT) -> bool {
+    same_window && point.x >= bounds.left && point.x < bounds.right && point.y >= bounds.top && point.y < bounds.bottom
+}
+
+fn post_wheel_clear() {
+    let main = HWND(WHEEL_MAIN.load(Ordering::Relaxed) as *mut _);
+    if !main.0.is_null() {
+        let _ = unsafe { PostMessageW(Some(main), WM_WHEEL_CLEAR, WPARAM(WHEEL_GENERATION.load(Ordering::Relaxed)), LPARAM(0)) };
+    }
+}
+
+fn post_wheel_action(id: String, line: String) -> bool {
+    let main = HWND(WHEEL_MAIN.load(Ordering::Relaxed) as *mut _);
+    if main.0.is_null() { return false; }
+    let mut pending = WHEEL_ACTIONS.lock().unwrap_or_else(|e| e.into_inner());
+    pending.push_back((id, line));
+    if unsafe { PostMessageW(Some(main), WM_WHEEL_ACTION, WPARAM(0), LPARAM(0)) }.is_err() {
+        pending.pop_back();
+        return false;
+    }
+    true
+}
+
+pub(super) fn run_wheel_action() {
+    let next = WHEEL_ACTIONS.lock().unwrap_or_else(|e| e.into_inner()).pop_front();
+    if let Some((id, line)) = next { let _ = send_to(&id, &line); }
+}
+
+fn wheel_cleanup_due(posted: usize, current: usize, active: bool, pressed: bool) -> bool {
+    posted == current && !active && !pressed
+}
+
+pub(super) fn clear_stale_wheel(generation: usize) {
+    if wheel_cleanup_due(generation, WHEEL_GENERATION.load(Ordering::Relaxed), WHEEL_ON.load(Ordering::Relaxed), WHEEL_TAKEN.load(Ordering::Relaxed)) {
+        wheel_target(String::new());
+    }
+}
+
+#[test]
+fn wheel_is_limited_to_its_window_and_widget_part() {
+    let r = RECT { left: 10, top: 20, right: 40, bottom: 60 };
+    assert!(in_wheel_region(true, POINT { x: 11, y: 21 }, r));
+    assert!(!in_wheel_region(true, POINT { x: 40, y: 21 }, r));
+    assert!(!in_wheel_region(false, POINT { x: 11, y: 21 }, r));
+    assert!(!in_wheel_region(true, POINT { x: 11, y: 60 }, r));
+    assert_eq!(wheel_leave_flags(), TME_LEAVE);
+    // A missed leave posts cleanup; a newer hover or a captured button-up must survive it.
+    assert!(wheel_cleanup_due(3, 3, false, false));
+    assert!(!wheel_cleanup_due(3, 4, false, false));
+    assert!(!wheel_cleanup_due(3, 3, true, false));
+    assert!(!wheel_cleanup_due(3, 3, false, true));
+}
 
 /// The mouse rests on the device `key` (an add-on's), or on the widget of the add-on `owner`, or
 /// on neither.
-pub(super) fn wheel_for(key: Option<&str>, owner: Option<&str>) {
+pub(super) fn wheel_for(key: Option<&str>, owner: Option<&str>, window: HWND, bounds: RECT, main: HWND) {
+    track_wheel_leave(window);
     let id = owner.map(str::to_owned).or_else(|| key.and_then(device_said).map(|t| t.id));
+    WHEEL_MAIN.store(main.0 as isize, Ordering::Relaxed);
+    *WHEEL_REGION.lock().unwrap_or_else(|e| e.into_inner()) = Some(WheelRegion { window: window.0 as isize, bounds });
     wheel_target(id.unwrap_or_default());
 }
 
@@ -102,33 +176,39 @@ fn held_wheel(id: &str) -> Option<addons::widget::Wheel> {
     (unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(key) } < 0).then_some(w)
 }
 
-/// A press of the wheel with the key held, where the add-on's setting for it is on.
-fn wheel_click(id: &str) -> bool {
-    match held_wheel(id) {
-        Some(w) if !w.click.is_empty() && addons::option(id, &w.click_key, false) => send_to(id, &w.click),
-        _ => false,
-    }
-}
-
 unsafe extern "system" fn wheel_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     use windows::Win32::UI::WindowsAndMessaging::{CallNextHookEx, MSLLHOOKSTRUCT, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEWHEEL};
-    /// The press was the add-on's: so is the button coming up.
-    static TAKEN: AtomicBool = AtomicBool::new(false);
-    if code >= 0 && wp.0 as u32 == WM_MBUTTONDOWN && WHEEL_ON.load(Ordering::Relaxed) {
-        let id = WHEEL_ID.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        if wheel_click(&id) {
-            TAKEN.store(true, Ordering::Relaxed);
-            return LRESULT(1);
-        }
-    }
-    if code >= 0 && wp.0 as u32 == WM_MBUTTONUP && TAKEN.swap(false, Ordering::Relaxed) {
+    if code >= 0 && wp.0 as u32 == WM_MBUTTONUP && WHEEL_TAKEN.swap(false, Ordering::Relaxed) {
+        if !WHEEL_ON.load(Ordering::Relaxed) { post_wheel_clear(); }
         return LRESULT(1);
     }
-    if code >= 0 && wp.0 as u32 == WM_MOUSEWHEEL {
-        let delta = (unsafe { (*(lp.0 as *const MSLLHOOKSTRUCT)).mouseData } >> 16) as u16 as i16;
-        let id = WHEEL_ID.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        if WHEEL_ON.load(Ordering::Relaxed) && wheel(&id, delta > 0) {
-            return LRESULT(1);
+    if code >= 0 && matches!(wp.0 as u32, WM_MBUTTONDOWN | WM_MOUSEWHEEL) && WHEEL_ON.load(Ordering::Relaxed) {
+        let region = *WHEEL_REGION.lock().unwrap_or_else(|e| e.into_inner());
+        let point = unsafe { (*(lp.0 as *const MSLLHOOKSTRUCT)).pt };
+        let over = region.is_some_and(|region| {
+            let window = HWND(region.window as *mut _);
+            let same = unsafe { WindowFromPoint(point) == window };
+            let mut client = point;
+            same && unsafe { ScreenToClient(window, &mut client).as_bool() } && in_wheel_region(true, client, region.bounds)
+        });
+        if !over {
+            WHEEL_ON.store(false, Ordering::Relaxed);
+            post_wheel_clear();
+            return unsafe { CallNextHookEx(None, code, wp, lp) };
+        }
+    }
+    if code >= 0 && matches!(wp.0 as u32, WM_MBUTTONDOWN | WM_MOUSEWHEEL) && WHEEL_ON.load(Ordering::Relaxed) {
+        let config = WHEEL_CONFIG.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if let Some(config) = config.filter(|c| unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(c.key) } < 0) {
+            let is_press = wp.0 as u32 == WM_MBUTTONDOWN;
+            let line = if is_press { config.click } else {
+                let delta = (unsafe { (*(lp.0 as *const MSLLHOOKSTRUCT)).mouseData } >> 16) as u16 as i16;
+                Some(format!("{} {}", config.command, if delta > 0 { 4 } else { -4 }))
+            };
+            if line.is_some_and(|line| post_wheel_action(config.id, line)) {
+                if is_press { WHEEL_TAKEN.store(true, Ordering::Relaxed); }
+                return LRESULT(1);
+            }
         }
     }
     unsafe { CallNextHookEx(None, code, wp, lp) }
@@ -138,8 +218,14 @@ unsafe extern "system" fn wheel_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESU
 /// add-on with a wheel, and only when the user left a key for it.
 pub(super) fn wheel_target(id: String) {
     use windows::Win32::UI::WindowsAndMessaging::{SetWindowsHookExW, UnhookWindowsHookEx, WH_MOUSE_LL};
-    let wanted = !id.is_empty() && addons::widget::manifest(&id).and_then(|m| m.wheel).is_some_and(|w| addons::scroll_choice(&id, &w.key, w.default) != 0);
-    *WHEEL_ID.lock().unwrap_or_else(|e| e.into_inner()) = id;
+    WHEEL_GENERATION.fetch_add(1, Ordering::Relaxed);
+    let config = (!id.is_empty()).then(|| addons::widget::manifest(&id)?.wheel).flatten().and_then(|w| {
+        let key = addons::scroll_key(addons::scroll_choice(&id, &w.key, w.default))?;
+        let click = (!w.click.is_empty() && addons::option(&id, &w.click_key, false)).then_some(w.click);
+        Some(WheelConfig { id, key, command: w.command, click })
+    });
+    let wanted = config.is_some();
+    *WHEEL_CONFIG.lock().unwrap_or_else(|e| e.into_inner()) = config;
     WHEEL_ON.store(wanted, Ordering::Relaxed);
     WHEEL_HOOK.with(|h| match (wanted, h.get()) {
         (true, None) => {
@@ -147,7 +233,7 @@ pub(super) fn wheel_target(id: String) {
                 h.set(Some(hook));
             }
         }
-        (false, Some(hook)) => {
+        (false, Some(hook)) if !WHEEL_TAKEN.load(Ordering::Relaxed) => {
             let _ = unsafe { UnhookWindowsHookEx(hook) };
             h.set(None);
         }

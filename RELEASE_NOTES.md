@@ -14,6 +14,11 @@ Already installed? Use *Check for updates...* in the right-click menu (v1.1 and 
 
 ## Unreleased
 
+- Add-on wheel shortcuts now work only over their widget.
+
+- Taskbar appearance follows the Windows accent colour.
+- Improved taskbar widget menus over full-screen games.
+
 - Added a Taskbar colour mode for hover cards.
 - Drawn add-on widgets can now opt into the taskbar hover highlight (`"highlight": true`) and a hover card (view 2); Music uses both.
 

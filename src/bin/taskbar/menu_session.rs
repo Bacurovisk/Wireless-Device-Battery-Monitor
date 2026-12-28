@@ -56,6 +56,7 @@ thread_local! {
     static RESTORE: RefCell<Option<Restore>> = const { RefCell::new(None) };
     static LIVE_MENU: RefCell<Option<LiveMenu>> = const { RefCell::new(None) };
     static UPDATING: Cell<bool> = const { Cell::new(false) };
+    static PRESSED: Cell<bool> = const { Cell::new(false) };
     static CHECK_FADE: Cell<Option<CheckFade>> = const { Cell::new(None) };
 }
 
@@ -263,6 +264,7 @@ unsafe extern "system" fn filter_menu_input(code: i32, wparam: WPARAM, lparam: L
         && let Some(message) = unsafe { (lparam.0 as *const MSG).as_ref() }
         && !UPDATING.replace(true)
     {
+        if matches!(message.message, WM_KEYDOWN | WM_SYSKEYDOWN | WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN) { PRESSED.set(true); }
         let handled = update_selection(message);
         UPDATING.set(false);
         if handled {
@@ -274,7 +276,8 @@ unsafe extern "system" fn filter_menu_input(code: i32, wparam: WPARAM, lparam: L
 
 /// The first display follows the mouse. A restored popup opens without a second fade and
 /// uses WM_MENUCHAR's documented MNC_SELECT reply to follow its saved path.
-pub fn track(menu: HMENU, owner: HWND, origin: POINT, bookmark: Option<Bookmark>, update: Rc<UpdateMenu>) -> (usize, Option<Bookmark>) {
+pub fn track(menu: HMENU, owner: HWND, origin: POINT, bookmark: Option<Bookmark>, update: Rc<UpdateMenu>) -> (usize, Option<Bookmark>, bool) {
+    PRESSED.set(false);
     let restoring = bookmark.is_some();
     RESTORE.with(|slot| {
         slot.replace(bookmark.map(|bookmark| Restore {
@@ -301,7 +304,16 @@ pub fn track(menu: HMENU, owner: HWND, origin: POINT, bookmark: Option<Bookmark>
     RESTORE.with(|slot| {
         slot.replace(None);
     });
-    (cmd.0 as usize, reopen)
+    (cmd.0 as usize, reopen, hook.is_none() || PRESSED.get())
+}
+
+/// Track an add-on menu with the same thread-local input observation as the main menu.
+pub fn track_simple(menu: HMENU, owner: HWND, origin: POINT) -> (usize, bool) {
+    PRESSED.set(false);
+    let hook = unsafe { SetWindowsHookExW(WH_MSGFILTER, Some(filter_menu_input), None, GetCurrentThreadId()) }.ok();
+    let cmd = unsafe { TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, origin.x, origin.y, None, owner, None) };
+    if let Some(h) = hook { let _ = unsafe { UnhookWindowsHookEx(h) }; }
+    (cmd.0 as usize, hook.is_none() || PRESSED.get())
 }
 
 pub fn popup_opened(owner: HWND, wparam: WPARAM) {
