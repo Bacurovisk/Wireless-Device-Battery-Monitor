@@ -31,13 +31,15 @@ struct Model {
     pid: u16,
     name: &'static str,
     cable: bool,
+    /// The same model's receiver id: the key of both connections.
+    receiver: u16,
 }
 
 const MODELS: [Model; 4] = [
-    Model { pid: 0x11CB, name: "ATK N9 Pro", cable: false },
-    Model { pid: 0x11CA, name: "ATK N9 Pro", cable: true },
-    Model { pid: 0x1204, name: "ATK N9 Ultra", cable: false },
-    Model { pid: 0x1203, name: "ATK N9 Ultra", cable: true },
+    Model { pid: 0x11CB, name: "ATK N9 Pro", cable: false, receiver: 0x11CB },
+    Model { pid: 0x11CA, name: "ATK N9 Pro", cable: true, receiver: 0x11CB },
+    Model { pid: 0x1204, name: "ATK N9 Ultra", cable: false, receiver: 0x1204 },
+    Model { pid: 0x1203, name: "ATK N9 Ultra", cable: true, receiver: 0x1204 },
 ];
 
 pub const CMD_BATTERY: (u8, u8) = (0x00, 0x03);
@@ -162,6 +164,7 @@ impl Drop for Serial {
 
 pub fn poll(ctx: &mut PollContext) {
     let present = ctx.products(VID);
+    let mut read = Vec::new();
     for m in &MODELS {
         // The dongle's HID interfaces show it is plugged in; only then are serial ports looked up.
         if ctx.is_claimed(VID, m.pid) || !present.contains(&(VID, m.pid)) {
@@ -171,7 +174,7 @@ pub fn poll(ctx: &mut PollContext) {
             let Some(s) = Serial::open(&port) else { continue };
             let Some(status) = s.command(CMD_STATUS) else { continue };
             let base = DeviceStatus {
-                key: format!("atk-serial:{}", hex4(m.pid)),
+                key: format!("atk-serial:{}", hex4(m.receiver)),
                 name: m.name.into(),
                 kind: DeviceKind::Headset,
                 via: if m.cable { "USB cable".into() } else { "2.4 GHz receiver".into() },
@@ -187,15 +190,37 @@ pub fn poll(ctx: &mut PollContext) {
                     None => DeviceStatus { percent: -1, ..base },
                 }
             };
-            ctx.add(st, VID, m.pid);
+            read.push(st);
+            ctx.claim(VID, m.pid);
             break;
         }
     }
+    for st in one_per_headset(read) {
+        let pid = st.hw.map_or(0, |hw| hw.1);
+        ctx.add(st, VID, pid);
+    }
+}
+
+/// One entry per headset: a reading with a level wins, then a connected one, then the cable.
+fn one_per_headset(mut read: Vec<DeviceStatus>) -> Vec<DeviceStatus> {
+    read.sort_by_key(|s| (!(s.connected && s.percent >= 0), !s.connected, s.via != "USB cable"));
+    let mut seen = std::collections::HashSet::new();
+    read.retain(|s| seen.insert(s.key.clone()));
+    read
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cable_and_receiver_are_one_headset() {
+        let s = |via: &str, connected, percent| DeviceStatus { key: "atk-serial:11CB".into(), via: via.into(), connected, percent, ..Default::default() };
+        let both = one_per_headset(vec![s("2.4 GHz receiver", true, 50), s("USB cable", true, 60)]);
+        assert_eq!((both.len(), both[0].percent), (1, 60));
+        let silent_cable = one_per_headset(vec![s("USB cable", false, -1), s("2.4 GHz receiver", true, 50)]);
+        assert_eq!((silent_cable.len(), silent_cable[0].percent), (1, 50));
+    }
 
     fn frame(cmd: u8, sub: u8, d1: u8) -> Vec<u8> {
         let mut f = vec![0u8; FRAME];
