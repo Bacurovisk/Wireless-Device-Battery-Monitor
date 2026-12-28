@@ -83,11 +83,13 @@ pub(super) struct Rendered {
     pub chart: Option<[i32; 4]>,
     pub noise: Option<noise::Slot>,
     pub noise_hits: Option<batteryhub::cardfx::NoiseHits>,
+    /// Seconds until an add-on hover card should redraw itself (from `Picture::next`).
+    pub next_secs: Option<u32>,
 }
 
 impl Rendered {
     fn empty() -> Self {
-        Rendered { w: 1, h: 1, px: vec![0], dpi_hits: Vec::new(), chart: None, noise: None, noise_hits: None }
+        Rendered { w: 1, h: 1, px: vec![0], dpi_hits: Vec::new(), chart: None, noise: None, noise_hits: None, next_secs: None }
     }
 }
 
@@ -440,7 +442,7 @@ impl App {
     /// The content without the noise control (only its place is kept).
     pub(super) fn render_card_base(&mut self, d: &DeviceStatus, now: u64, age: Option<&str>) -> Rendered {
         self.ensure_fonts();
-        if d.is_system() {
+        if d.is_system() || drawn::has_card(&d.key) {
             return self.render_reading_card(d);
         }
         if addon_host::is_device_key(&d.key) {
@@ -662,7 +664,7 @@ impl App {
         if !show_chart {
             let h = (y - margin + px(PAD_BOTTOM)).min(tall);
             cv.px.truncate((w * h) as usize);
-            return Rendered { w, h, px: cv.px, dpi_hits, chart: None, noise: noise_slot, noise_hits: None };
+            return Rendered { w, h, px: cv.px, dpi_hits, chart: None, noise: noise_slot, noise_hits: None, next_secs: None };
         }
 
         // The last 12 hours, now in the middle, and the next 12 hours as a forecast at the current
@@ -845,7 +847,7 @@ impl App {
         put(&mut cv, &ahead, x1 - ahead.m.w, base, t.dim);
         let h = (ay + px(SMALL_LINE) + px(PAD_BOTTOM)).min(tall);
         cv.px.truncate((w * h) as usize);
-        Rendered { w, h, px: cv.px, dpi_hits, chart: Some([x0, first_top, x1, bottom]), noise: noise_slot, noise_hits: None }
+        Rendered { w, h, px: cv.px, dpi_hits, chart: Some([x0, first_top, x1, bottom]), noise: noise_slot, noise_hits: None, next_secs: None }
     }
 
     /// An add-on's reading: the card it draws, in the dashboard's colours; without one, a card
@@ -856,7 +858,10 @@ impl App {
         // As in addons/draw.rs.
         let colors = [look.bg, t.text, t.dim, look.border, t.accent, t.blue, t.red, t.track].map(|c| c.0);
         match drawn::hover(d, &colors, look.light(), self.scale()) {
-            Some(p) => Rendered { w: p.w, h: p.h, px: p.px, dpi_hits: Vec::new(), chart: None, noise: None, noise_hits: None },
+            Some(p) => {
+                let next_secs = (p.next > 0).then(|| (p.next.max(1000) + 999) / 1000);
+                Rendered { w: p.w, h: p.h, px: p.px, dpi_hits: Vec::new(), chart: None, noise: None, noise_hits: None, next_secs }
+            }
             None => self.render_addon_card(d),
         }
     }
@@ -883,7 +888,7 @@ impl App {
         put(&mut cv, &hint, pad, baseline(y, px(SMALL_LINE), &hint), t.dim);
         let h = (y + px(SMALL_LINE) + px(PAD_BOTTOM)).min(tall);
         cv.px.truncate((w * h) as usize);
-        Rendered { w, h, px: cv.px, dpi_hits: Vec::new(), chart: None, noise: None, noise_hits: None }
+        Rendered { w, h, px: cv.px, dpi_hits: Vec::new(), chart: None, noise: None, noise_hits: None, next_secs: None }
     }
 
 }

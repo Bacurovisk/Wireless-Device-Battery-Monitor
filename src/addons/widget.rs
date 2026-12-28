@@ -95,6 +95,8 @@ pub struct Widget {
     pub device: Option<String>,
     /// The add-on draws it itself, as a row on the taskbar and as a card off it.
     pub draw: bool,
+    /// BatteryHub draws its usual hover highlight behind this drawn widget on the taskbar.
+    pub highlight: bool,
     /// The key its hover card goes by; none when it has no card.
     pub card: Option<String>,
     /// The setting that switches it on, off at first: the add-on reads only what is wanted. None:
@@ -258,7 +260,7 @@ fn parse(text: &str) -> Result<Manifest, Fault> {
             let glyph = u32::from_str_radix(&name(&x, "glyph"), 16).ok().and_then(char::from_u32).unwrap_or('\u{E8D6}');
             // A program only says `true`: it does not know its own id.
             let device = Some(name(&x, "device")).filter(|d| !d.is_empty()).or_else(|| x.GetNamedBoolean(&HSTRING::from("device")).is_ok_and(|d| d).then(|| "addon".to_owned()));
-            m.widgets.push(Widget { key: name(&x, "key"), name: name(&x, "name"), glyph, section: name(&x, "section"), draw: x.GetNamedBoolean(&HSTRING::from("draw")).unwrap_or(false), card: Some(name(&x, "card")).filter(|c| !c.is_empty()).or_else(|| device.clone()), setting: Some(name(&x, "setting")).filter(|s| !s.is_empty()), device });
+            m.widgets.push(Widget { key: name(&x, "key"), name: name(&x, "name"), glyph, section: name(&x, "section"), draw: x.GetNamedBoolean(&HSTRING::from("draw")).unwrap_or(false), highlight: x.GetNamedBoolean(&HSTRING::from("highlight")).unwrap_or(false), card: Some(name(&x, "card")).filter(|c| !c.is_empty()).or_else(|| device.clone()), setting: Some(name(&x, "setting")).filter(|s| !s.is_empty()), device });
         }
     }
     if let Some(a) = list("asks") {
@@ -326,6 +328,24 @@ mod tests {
         let read = two.replace(r#""name":"B""#, r#""name":"B","card":"b""#);
         let now: Vec<_> = of_a_program("x", &read).unwrap().widgets.into_iter().map(|w| (w.draw, w.card)).collect();
         assert_eq!(now, [(true, None), (false, Some("sys:x:b".to_owned()))]);
+    }
+
+    #[test]
+    fn highlight_and_drawn_card_fields_are_optional() {
+        let old = parse(&with(&["show"], r#""widgets":[{"key":"m","name":"M","glyph":"E8D6","draw":true}]"#)).unwrap();
+        assert!(!old.widgets[0].highlight && old.widgets[0].card.is_none());
+
+        let opted = parse(&with(&["show", "hover"], r#""widgets":[{"key":"m","name":"M","glyph":"E8D6","draw":true,"highlight":true,"card":"m"},{"key":"l","name":"L","glyph":"E8F1","draw":true,"highlight":true}]"#)).unwrap();
+        assert!(opted.widgets[0].draw && opted.widgets[0].highlight && opted.widgets[0].card.as_deref() == Some("m"));
+        assert!(opted.widgets[1].draw && opted.widgets[1].highlight && opted.widgets[1].card.is_none());
+
+        let bad_type = parse(&with(&["show"], r#""widgets":[{"key":"m","name":"M","draw":true,"highlight":"yes"}]"#)).unwrap();
+        assert!(!bad_type.widgets[0].highlight);
+
+        let prog = with(&["show"], r#""name":"X","kind":"draw","run":["x.exe"],"widgets":[{"key":"a","name":"A","highlight":true},{"key":"b","name":"B"}]"#);
+        let pm = of_a_program("x", &prog).unwrap();
+        assert!(pm.widgets[0].draw && pm.widgets[0].highlight);
+        assert!(pm.widgets[1].draw && !pm.widgets[1].highlight);
     }
 
     /// The examples of the guide have to run.

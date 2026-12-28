@@ -494,7 +494,7 @@ The add-on's page shows the code. The whole story is in its log (see **The log**
 | `settings` | with `settings` | a list, see below |
 | `actions` | with `shortcuts` | `[{"command": "next", "name": "Next"}]`: the command is the line your program gets |
 | `wheel` | with `scroll` | `{"command": "volume", "key": "Wheel", "default": 1}`: a turn sends `volume 4` or `volume -4` while the key is held that the setting `Wheel` names (0 off, 1 Ctrl, 2 Shift, 3 Alt). With `"click": "mute", "click_key": "Mute"` a press of the wheel sends `mute` where the setting `Mute` is not 0 |
-| `widgets` | no | one: `[{"name": "Clock", "glyph": "E823"}]`. With `"device": true` it stands among the devices and has a hover card. With `"setting": "ShowClock"` the widget has a switch on the add-on's page (**Widgets**) that the add-on keeps under that key (off until the user switches it on): do no work for a widget that is off. With `"card": "load"` (any name; only `"kind": "draw"`) the widget shows a **reading** and has a hover card, see **Readings** |
+| `widgets` | no | one: `[{"name": "Clock", "glyph": "E823"}]`. With `"device": true` it stands among the devices and has a hover card. With `"setting": "ShowClock"` the widget has a switch on the add-on's page (**Widgets**) that the add-on keeps under that key (off until the user switches it on): do no work for a widget that is off. With `"highlight": true` (on a drawn widget) BatteryHub draws its usual hover plate behind the whole widget on the taskbar. With `"card": "load"` (any name; only `"kind": "draw"`) the widget shows a **reading** and has a hover card, see **Readings** |
 | `asks` | no | what the user is asked once, when the add-on is switched on: `[{"key": "Covers", "name": "Sharper covers", "about": "What it does, and what it sends where."}]`. The answer comes as `set Covers 1` or `set Covers 0`. Give the same key to a `toggle` in `settings`, off by default, so it can be changed later |
 | `note` | no | a line under the settings on its page |
 | `icon` | no | its icon on the list, on its page and in the menu: a character of Segoe Fluent Icons as hex, `"E787"` |
@@ -628,6 +628,9 @@ the hover card of a reading are drawn by the add-on (below, views 2 to 4).
 An add-on whose widget has `"draw": true` in the manifest (a program: `"kind": "draw"`) makes the
 picture of its widget itself, pixel by pixel. BatteryHub puts it on the taskbar, moves it, keeps it
 in place, and shows it off the taskbar. What is in the picture is the add-on's own business.
+With `"highlight": true` on the widget, BatteryHub draws its usual hover highlight behind it on the
+taskbar (not on desktop cards). With `"card": "<name>"` and `"offers.hover": true`, hovering it on
+the taskbar asks for view 2 (the hover card) through the usual delay and *On hover* choices.
 
 The add-on says what there is to show:
 

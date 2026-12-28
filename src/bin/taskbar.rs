@@ -995,6 +995,8 @@ struct App {
     /// Strip under the mouse: drawn with the taskbar's hover plate.
     hovered: HWND,
     hover_item: Option<usize>,
+    /// Refresh interval (seconds) requested by the last drawn hover card.
+    card_hover_next: Option<(String, u32)>,
     /// "Show widget on": "all", "main" or the id of one other monitor (cached setting).
     choice: String,
     /// The widget is shown only on another monitor: the main taskbar's strip is hidden.
@@ -3391,7 +3393,7 @@ impl App {
                     Some((px, w)) => {
                         (v.px, v.size, v.scale, v.vertical) = (px, SIZE { cx: w, cy: h }, target.s, false);
                         v.hits = vec![(0, w, 0)];
-                        v.lit = Vec::new();
+                        v.lit = if strip == self.hovered { lit_pixels(&v, self.hover_item, self.light) } else { Vec::new() };
                         v.items = items;
                         v.presence.clear();
                     }
@@ -3496,11 +3498,15 @@ impl App {
                     done.len() - 1
                 }
             };
+            let (hovered, hover_item, light) = (self.hovered, self.hover_item, self.light);
             let Some(v) = self.views.get_mut(&(strip.0 as isize)) else { continue };
             if done[at].4 != v.size.cx {
                 resized = true;
             } else if v.px != done[at].3 {
                 v.px.copy_from_slice(&done[at].3);
+                if strip == hovered {
+                    v.lit = lit_pixels(v, hover_item, light);
+                }
                 self.push(strip);
             }
         }
@@ -7605,7 +7611,13 @@ impl App {
             card_dpi(d),
             self.card_dpi_hover
         );
-        let reading = if d.is_system() { drawn::said_so_far() } else { 0 };
+        let reading = if d.is_system() {
+            drawn::said_so_far()
+        } else if drawn::has_card(&d.key) {
+            drawn::look(&d.key, drawn::ROW) ^ now.rotate_left(17)
+        } else {
+            0
+        };
         let threshold = if d.is_system() { 0 } else { settings::threshold(SETTINGS_KEY, &d.key) };
         let picture = settings::card_bg_file(SETTINGS_KEY, &d.key).map(|path| (path, settings::card_bg_dim(SETTINGS_KEY, &d.key)));
         batteryhub::util::fnv1a(&format!(
@@ -7632,6 +7644,7 @@ impl App {
             None => base_sig,
         };
         if let Some(c) = self.card_cache.iter().find(|c| c.key == d.key && c.sig == sig) {
+            let next = next.or_else(|| self.card_hover_next.as_ref().filter(|(k, _)| *k == d.key).map(|(_, s)| *s));
             return (c.clone(), next);
         }
         let t0 = Instant::now();
@@ -7655,6 +7668,10 @@ impl App {
             Some(v) => self.paint_noise(&base, d, v),
             None => (*base).clone(),
         };
+        let next = next.or(r.next_secs);
+        if drawn::has_card(&d.key) {
+            self.card_hover_next = next.map(|s| (d.key.clone(), s));
+        }
         let (w, h, px) = (r.w, r.h, r.px);
         prof::add(&prof::RENDERS, 1);
         prof::add(&prof::RENDER_US, t0.elapsed().as_micros() as u64);
@@ -8554,12 +8571,19 @@ impl App {
         let device = hit.and_then(|h| self.strip_device(on, h.0)).map(|d| d.key);
         let slot = self.sensor_kinds.get(&(on.0 as isize)).copied();
         addon_host::wheel_for(device.as_deref(), slot.and_then(drawn::owner));
-        // What an add-on draws whole has its own buttons and words: no highlight, no card over it.
-        if slot.is_some_and(whole) {
+        // What an add-on draws whole gets a highlight and/or hover card only when its manifest asks for them.
+        let whole_slot = slot.filter(|&s| whole(s));
+        let wants_glow = whole_slot.is_none_or(drawn::highlights);
+        let wants_card = whole_slot.is_none_or(drawn::has_card);
+        if whole_slot.is_some() && !wants_glow && !wants_card {
             self.set_hovered(HWND::default(), None);
             return;
         }
-        let mode = device.as_deref().map_or(settings::CardOpen::HoverCard, |key| settings::card_open(SETTINGS_KEY, key));
+        let mode = if !wants_card {
+            settings::CardOpen::Nothing
+        } else {
+            device.as_deref().map_or(settings::CardOpen::HoverCard, |key| settings::card_open(SETTINGS_KEY, key))
+        };
         // Only hover cards and tooltips use the device's delay or the taskbar default (#1198).
         let delay = match mode {
             settings::CardOpen::HoverCard | settings::CardOpen::HoverTip => device.as_deref().map_or(0, |key| settings::card_delay(SETTINGS_KEY, key)),
@@ -8576,7 +8600,11 @@ impl App {
             let _ = KillTimer(Some(self.main), TIMER_AWAY);
         }
         // The hover highlight (like Windows' own taskbar buttons) in every mode, "Nothing" included.
-        self.set_hovered(on, hit.map(|(index, _, _)| index));
+        if wants_glow {
+            self.set_hovered(on, hit.map(|(index, _, _)| index));
+        } else {
+            self.set_hovered(HWND::default(), None);
+        }
         if self.tip.0.is_null() {
             return;
         }
@@ -10369,7 +10397,8 @@ impl App {
     /// Redraws the open card at its current device's position after a read or a change in age.
     fn refresh_open_card(&mut self, sensor: bool) {
         let Some(key) = self.card_anim.content.as_ref().map(|c| c.key.clone()) else { return };
-        if !self.card_anim.visible || !self.card_anim.showing || sensor != key.starts_with(READING_PREFIX) {
+        let is_sensor = key.starts_with(READING_PREFIX) || drawn::has_card(&key);
+        if !self.card_anim.visible || !self.card_anim.showing || sensor != is_sensor {
             return;
         }
         if self.suppress_for_tray(tray_overflow_open()) {
@@ -13914,6 +13943,9 @@ fn sensor_rows(mut readings: Vec<DeviceStatus>, order: &[String]) -> Vec<DeviceS
 
 /// Text shown when hovering a device, short: "PRO 2 LIGHTSPEED: 96%" (+ charging / asleep).
 fn tip_of(d: &DeviceStatus) -> String {
+    if drawn::has_card(&d.key) && d.percent < 0 && d.level_text.is_empty() {
+        return d.name.clone();
+    }
     let level = d.level();
     let numeric = level.ends_with('%');
     let state = if d.awaiting_report {
@@ -15144,9 +15176,9 @@ extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
                 drawn::forget(&stale);
                 with_app(|a| {
                     a.paint_drawn(&stale);
-                    // The open card's picture came from an add-on in a process of its own.
+                    // The open card's picture came from an add-on in a process of its own, or a drawn widget updated.
                     let key = a.card_anim.content.as_ref().map(|c| c.key.clone());
-                    if key.is_some_and(|k| drawn::owner_of_reading(&k).is_some_and(|id| stale.contains(&id))) {
+                    if key.is_some_and(|k| drawn::owner_of_reading(&k).or_else(|| drawn::has_card(&k).then(|| drawn::owner(&k)).flatten()).is_some_and(|id| stale.contains(&id))) {
                         a.refresh_open_card(true);
                     }
                 });
@@ -15218,7 +15250,10 @@ extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
             }
             WM_TIMER if wp.0 == TIMER_CARD_AGE => {
                 let _ = KillTimer(Some(hwnd), TIMER_CARD_AGE);
-                with_app(|a| a.refresh_open_card(false));
+                with_app(|a| {
+                    let is_drawn = a.card_anim.content.as_ref().is_some_and(|c| drawn::has_card(&c.key));
+                    a.refresh_open_card(is_drawn);
+                });
                 LRESULT(0)
             }
             WM_TIMER => {
@@ -18122,5 +18157,128 @@ mod tests {
         assert!(!retain_asleep_on_disconnect(None, false, 10, 0, false, false));
         assert!(!retain_asleep_on_disconnect(None, false, 10, 24, true, false));
         assert!(!retain_asleep_on_disconnect(None, false, 10, 24, false, true));
+    }
+
+    #[test]
+    fn drawn_widget_highlight_covers_whole_hit_range_and_renders() {
+        let (w, h, s) = (260i32, 60i32, 1.5f32);
+        let mock_strip = |light: bool| {
+            let fg = if light { 0x001A_1A1Au32 } else { 0x00FF_FFFFu32 };
+            let mut px = vec![0x0100_0000u32; (w * h) as usize];
+            // Cover square on the left.
+            for y in 12..48 {
+                for x in 12..48 {
+                    let r = (40 + (x - 12) * 180 / 36) as u32;
+                    let g = (90 + (y - 12) * 110 / 36) as u32;
+                    let b = (200 - (x - 12) * 80 / 36) as u32;
+                    px[(y * w + x) as usize] = 0xFF00_0000 | (r << 16) | (g << 8) | b;
+                }
+            }
+            // Two text bars and a play glyph block.
+            for y in 18..25 {
+                for x in 60..190 {
+                    px[(y * w + x) as usize] = 0xFF00_0000 | fg;
+                }
+            }
+            for y in 31..36 {
+                for x in 60..150 {
+                    let ch = |sh: u32| (((fg >> sh) & 0xFF) * 165 / 255) << sh;
+                    px[(y * w + x) as usize] = (165 << 24) | ch(16) | ch(8) | ch(0);
+                }
+            }
+            for y in 22..38 {
+                let half = 8 - (y - 30i32).abs();
+                for x in 220..(220 + half * 2) {
+                    px[(y * w + x) as usize] = 0xFF00_0000 | fg;
+                }
+            }
+            px
+        };
+        let write_png = |path: &std::path::Path, cw: i32, ch: i32, premul: &[u32], bg: u32| {
+            let mut raw = Vec::with_capacity((ch * (1 + cw * 4)) as usize);
+            for y in 0..ch {
+                raw.push(0);
+                for x in 0..cw {
+                    let p = premul[(y * cw + x) as usize];
+                    let a = (p >> 24) & 0xFF;
+                    let inv = 255 - a;
+                    let c = |sh: u32| (((p >> sh) & 0xFF) + ((bg >> sh) & 0xFF) * inv / 255).min(255) as u8;
+                    raw.extend_from_slice(&[c(16), c(8), c(0), 255]);
+                }
+            }
+            let mut zlib = vec![0x78, 0x01];
+            let mut pos = 0;
+            while pos < raw.len() {
+                let chunk = (raw.len() - pos).min(65535);
+                zlib.push(u8::from(pos + chunk == raw.len()));
+                zlib.extend_from_slice(&(chunk as u16).to_le_bytes());
+                zlib.extend_from_slice(&(!(chunk as u16)).to_le_bytes());
+                zlib.extend_from_slice(&raw[pos..pos + chunk]);
+                pos += chunk;
+            }
+            let (mut s1, mut s2) = (1u32, 0u32);
+            for &b in &raw {
+                s1 = (s1 + u32::from(b)) % 65521;
+                s2 = (s2 + s1) % 65521;
+            }
+            zlib.extend_from_slice(&((s2 << 16) | s1).to_be_bytes());
+            let mut out = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+            let mut chunk = |kind: &[u8; 4], data: &[u8]| {
+                out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+                let mut body = Vec::with_capacity(4 + data.len());
+                body.extend_from_slice(kind);
+                body.extend_from_slice(data);
+                let mut crc = !0u32;
+                for &b in &body {
+                    crc ^= u32::from(b);
+                    for _ in 0..8 {
+                        crc = (crc >> 1) ^ (0xEDB8_8320 * (crc & 1));
+                    }
+                }
+                out.extend_from_slice(&body);
+                out.extend_from_slice(&(!crc).to_be_bytes());
+            };
+            let mut ihdr = Vec::with_capacity(13);
+            ihdr.extend_from_slice(&(cw as u32).to_be_bytes());
+            ihdr.extend_from_slice(&(ch as u32).to_be_bytes());
+            ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+            chunk(b"IHDR", &ihdr);
+            chunk(b"IDAT", &zlib);
+            chunk(b"IEND", &[]);
+            let _ = std::fs::create_dir_all(path.parent().unwrap());
+            std::fs::write(path, out).unwrap();
+        };
+
+        let out_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".git/t194");
+        for (light, bg, name) in [(false, 0x001C_1C1Cu32, "music-lit-dark.png"), (true, 0x00EE_EEEAu32, "music-lit-light.png")] {
+            let px = mock_strip(light);
+            let mut view = View { size: SIZE { cx: w, cy: h }, scale: s, px: px.clone(), hits: vec![(0, w, 0)], ..Default::default() };
+            let lit = lit_pixels(&view, Some(0), light);
+            assert_eq!(lit.len(), px.len());
+            // The empty corner area (away from content, inside rounded rect) must be visibly lit.
+            let sample = (10 * w + 200) as usize;
+            assert!((lit[sample] >> 24) > (px[sample] >> 24), "{name}: hover plate missing");
+            // Redrawing updates both px and lit without losing the glow.
+            let mut px2 = px.clone();
+            px2[(20 * w + 200) as usize] = 0xFF00_FF00;
+            view.px = px2;
+            let lit2 = lit_pixels(&view, Some(0), light);
+            assert_eq!(lit2[(20 * w + 200) as usize], 0xFF00_FF00);
+            assert!((lit2[sample] >> 24) > (px[sample] >> 24));
+            // Missing hit item yields empty plate.
+            assert!(lit_pixels(&view, Some(99), light).is_empty());
+
+            // Stack unlit (top) and lit (bottom) with an 8 px gap for inspection.
+            let pad = 12i32;
+            let (cw, ch) = (w + pad * 2, h * 2 + pad * 3);
+            let mut sheet = vec![0u32; (cw * ch) as usize];
+            for y in 0..h {
+                for x in 0..w {
+                    sheet[((pad + y) * cw + pad + x) as usize] = px[(y * w + x) as usize];
+                    sheet[((pad * 2 + h + y) * cw + pad + x) as usize] = lit[(y * w + x) as usize];
+                }
+            }
+            write_png(&out_dir.join(name), cw, ch, &sheet, bg);
+        }
     }
 }

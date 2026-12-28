@@ -69,6 +69,8 @@ pub(super) struct Widget {
     /// What it is called in menus (English).
     pub name: String,
     pub draw: bool,
+    pub highlight: bool,
+    pub hover: bool,
     pub glyph: char,
     /// The add-on's switch for it.
     pub setting: Option<String>,
@@ -113,7 +115,7 @@ pub(super) fn known(mut now: Vec<Widget>) -> bool {
 /// The tests share one list of widgets and run at the same time: each adds its own.
 #[cfg(test)]
 pub(super) fn known_in_tests(keys: &[&'static str]) {
-    lock(&WIDGETS).extend(keys.iter().map(|key| Widget { key, id: "x", name: String::new(), draw: true, glyph: 'x', setting: None, card: None, device: None, copy: false }));
+    lock(&WIDGETS).extend(keys.iter().map(|key| Widget { key, id: "x", name: String::new(), draw: true, highlight: false, hover: false, glyph: 'x', setting: None, card: None, device: None, copy: false }));
 }
 
 /// The copies there were stay, behind the widgets they are of, while those are there.
@@ -145,7 +147,7 @@ fn copies(all: &mut Vec<Widget>, id: &str, now: &[Slot]) -> bool {
 #[cfg(test)]
 #[test]
 fn a_widget_with_several_readings_is_several_widgets() {
-    let w = |id: &'static str, key: &'static str| Widget { key, id, name: "Load".into(), draw: false, glyph: 'x', setting: None, card: Some(format!("sys:{key}")), device: None, copy: false };
+    let w = |id: &'static str, key: &'static str| Widget { key, id, name: "Load".into(), draw: false, highlight: false, hover: true, glyph: 'x', setting: None, card: Some(format!("sys:{key}")), device: None, copy: false };
     let keys = |all: &[Widget]| all.iter().map(|w| w.key).collect::<Vec<_>>();
     let manifests = || vec![w("t", "load"), w("t", "other")];
     let mut all = manifests();
@@ -175,7 +177,7 @@ fn a_widget_comes_out_once_after_it_was_switched_on() {
 /// The add-on `id` says `r` in its widget `key`.
 #[cfg(test)]
 pub(super) fn say(id: &'static str, key: Slot, r: Reading) {
-    lock(&WIDGETS).push(Widget { key, id, name: "Heat".into(), draw: false, glyph: 'x', setting: None, card: None, device: None, copy: false });
+    lock(&WIDGETS).push(Widget { key, id, name: "Heat".into(), draw: false, highlight: false, hover: false, glyph: 'x', setting: None, card: None, device: None, copy: false });
     lock(&OWN).retain(|o| o.id != id || o.readings.iter().all(|r| r.0 != key));
     lock(&OWN).push(Own { id, widgets: Vec::new(), readings: vec![(key, String::new(), r)], menu: Vec::new() });
 }
@@ -218,7 +220,7 @@ pub(super) fn of_manifests(mut ids: Vec<String>) -> Vec<Widget> {
     let was = lock(&WIDGETS).clone();
     let of = |id: &String| {
         let name = interned(id);
-        addons::widget::look(id, |m| m.as_ref().map_or_else(|_| of_unreadable(name, &was), |m| m.widgets.iter().filter(|w| w.key != addon_host::KEY).map(|w| Widget { key: interned(&w.key), id: name, name: w.name.clone(), draw: w.draw, glyph: w.glyph, setting: w.setting.clone(), card: w.card.clone(), device: w.device.clone(), copy: false }).collect::<Vec<_>>()))
+        addons::widget::look(id, |m| m.as_ref().map_or_else(|_| of_unreadable(name, &was), |m| m.widgets.iter().filter(|w| w.key != addon_host::KEY).map(|w| Widget { key: interned(&w.key), id: name, name: w.name.clone(), draw: w.draw, highlight: w.highlight, hover: m.offers("hover") && w.card.is_some(), glyph: w.glyph, setting: w.setting.clone(), card: w.card.clone(), device: w.device.clone(), copy: false }).collect::<Vec<_>>()))
     };
     ids.iter().flat_map(of).collect()
 }
@@ -239,7 +241,7 @@ pub(super) fn add_on_there(slot: &str, slots: &[Slot]) -> bool {
 fn an_add_on_that_starts_again_is_not_one_that_was_switched_off() {
     assert!(add_on_there("load#D", &["load", "other"]) && add_on_there("other", &["load", "other"]));
     assert!(!add_on_there("load#D", &["clock"]) && !add_on_there("clock", &["clocks"]));
-    let w = |id: &'static str, key: &'static str, copy: bool| Widget { key, id, name: String::new(), draw: false, glyph: 'x', setting: None, card: None, device: None, copy };
+    let w = |id: &'static str, key: &'static str, copy: bool| Widget { key, id, name: String::new(), draw: false, highlight: false, hover: false, glyph: 'x', setting: None, card: None, device: None, copy };
     let was = [w("a", "load", false), w("a", "load#D", true), w("b", "clock", false)];
     assert!(of_unreadable("a", &was) == [w("a", "load", false)]);
 }
@@ -291,6 +293,27 @@ pub(super) fn glyph(key: &str) -> char {
 /// The add-on draws the widget `key` itself.
 pub(super) fn draws(key: &str) -> bool {
     lock(&WIDGETS).iter().any(|w| w.key == key && w.draw)
+}
+
+/// The add-on asks for BatteryHub's usual hover highlight behind its drawn widget `key`.
+pub(super) fn highlights(key: &str) -> bool {
+    lock(&WIDGETS).iter().any(|w| w.key == key && w.highlight)
+}
+
+/// The widget `key` has a hover card and its add-on offers hover cards.
+pub(super) fn has_card(key: &str) -> bool {
+    lock(&WIDGETS).iter().any(|w| w.key == key && w.hover)
+}
+
+#[cfg(test)]
+#[test]
+fn highlight_and_card_opt_in_are_per_widget() {
+    let w = |key: &'static str, highlight: bool, hover: bool| Widget { key, id: "t-hl", name: String::new(), draw: true, highlight, hover, glyph: 'x', setting: None, card: hover.then(|| key.to_owned()), device: None, copy: false };
+    lock(&WIDGETS).extend([w("hl-both", true, true), w("hl-only", true, false), w("hl-none", false, false)]);
+    assert!(highlights("hl-both") && has_card("hl-both"));
+    assert!(highlights("hl-only") && !has_card("hl-only"));
+    assert!(!highlights("hl-none") && !has_card("hl-none"));
+    assert!(!highlights("hl-missing") && !has_card("hl-missing"));
 }
 
 /// The widget `key` shows a reading: its add-on draws the icon and the hover card.

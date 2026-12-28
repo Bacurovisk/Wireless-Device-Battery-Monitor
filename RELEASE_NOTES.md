@@ -15,6 +15,7 @@ Already installed? Use *Check for updates...* in the right-click menu (v1.1 and 
 ## Unreleased
 
 - Added a Taskbar colour mode for hover cards.
+- Drawn add-on widgets can now opt into the taskbar hover highlight (`"highlight": true`) and a hover card (view 2); Music uses both.
 
 - Fixed **Send feedback** staying disabled when the log ended with a newline ([#1384](../../issues/1384)).
 - Added an experimental battery read for **DAREU A3 MAX** ([#1188](../../issues/1188)), **ROG Delta II KJP** and **Pulsar eS Xlite / eS FS-1** ([#1390](../../pull/1390)). These need testing on hardware.
