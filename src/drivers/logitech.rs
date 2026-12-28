@@ -50,9 +50,15 @@ fn is_passthrough_dongle(pid: u16) -> bool {
     pid == 0xC54F
 }
 
-/// The PRO X3 SUPERSTRIKE's dongle and its cable carry HID++ on FF43:0301 / 0302.
-fn has_superstrike_collections(pid: u16) -> bool {
-    is_passthrough_dongle(pid) || pid == 0xC0A9
+/// HID++ short (7-byte) reports: FF00:0001, or FF43:0301 where a device carries them there (the
+/// PRO X3 SUPERSTRIKE's dongle and cable, the G PRO 2 LIGHTSPEED's cable).
+fn is_short(c: &HidColl) -> bool {
+    c.out_len() == 7 && ((c.page() == 0xFF00 && c.usage() == 0x0001) || (c.page() == 0xFF43 && c.usage() == 0x0301))
+}
+
+/// HID++ long (20-byte) reports: FF00:0002, or FF43:0202 (headsets) / 0302 (mice as above).
+fn is_long(c: &HidColl) -> bool {
+    c.out_len() == 20 && ((c.page() == 0xFF00 && c.usage() == 0x0002) || (c.page() == 0xFF43 && matches!(c.usage(), 0x0202 | 0x0302)))
 }
 
 /// Logi Bolt receivers keep their pairing information in other sub-registers of 0xB5 than
@@ -67,7 +73,8 @@ fn is_bolt_receiver(pid: u16) -> bool {
 /// also in Solaar's descriptors.py. Other G PRO mice (PRO 2 LIGHTSPEED, SUPERLIGHT 2 DEX / 2c, newer
 /// revisions) are recognised by the name the mouse reports (`g_pro_name`).
 const G_PRO_WPIDS: [(u16, &str); 3] = [(0x4079, "G PRO Wireless"), (0x4093, "G PRO X SUPERLIGHT"), (0x409F, "G PRO X SUPERLIGHT 2")];
-const G_PRO_USB_PIDS: [(u16, &str); 3] = [(0xC088, "G PRO Wireless"), (0xC094, "G PRO X SUPERLIGHT"), (0xC09B, "G PRO X SUPERLIGHT 2")];
+const G_PRO_USB_PIDS: [(u16, &str); 4] =
+    [(0xC088, "G PRO Wireless"), (0xC094, "G PRO X SUPERLIGHT"), (0xC09A, "G PRO 2 LIGHTSPEED"), (0xC09B, "G PRO X SUPERLIGHT 2")];
 
 fn g_pro_by_id(table: &[(u16, &'static str)], id: u16) -> Option<&'static str> {
     table.iter().find(|(v, _)| *v == id).map(|(_, name)| *name)
@@ -951,7 +958,7 @@ fn poll_device(ctx: &mut PollContext, pid: u16, shorts: &[HidColl], longs: &[Hid
                         s.grace_sec = 60;
                     }
                 }
-                if found && s.kind == DeviceKind::Other && longs.first().is_some_and(|l| l.page() == 0xFF43) {
+                if found && s.kind == DeviceKind::Other && longs.first().is_some_and(|l| l.page() == 0xFF43 && l.usage() == 0x0202) {
                     s.kind = DeviceKind::Headset;
                 }
             }
@@ -1027,14 +1034,8 @@ pub fn poll(ctx: &mut PollContext) {
         if ctx.is_claimed(vid, pid) {
             continue; // read by a model-specific driver (logitech_g533)
         }
-        let superstrike = has_superstrike_collections(pid);
-        let all_shorts = ctx.find(vid, pid, |c| {
-            c.out_len() == 7 && ((c.page() == 0xFF00 && c.usage() == 0x0001) || (superstrike && c.page() == 0xFF43 && c.usage() == 0x0301))
-        });
-        let all_longs = ctx.find(vid, pid, |c| {
-            c.out_len() == 20
-                && ((c.page() == 0xFF00 && c.usage() == 0x0002) || (c.page() == 0xFF43 && (c.usage() == 0x0202 || (superstrike && c.usage() == 0x0302))))
-        });
+        let all_shorts = ctx.find(vid, pid, is_short);
+        let all_longs = ctx.find(vid, pid, is_long);
         let mut groups: Vec<String> = Vec::new();
         for c in all_shorts.iter().chain(all_longs.iter()) {
             let k = physical_key(c);
@@ -1198,6 +1199,16 @@ mod tests {
         assert_eq!(parse_link_notification(&[0x10, 0xFF, 0x80, 0x02, 0x00, 0x00, 0x00]), None); // the ack
         assert_eq!(parse_link_notification(&[0x10, 0x01, 0x41, 0x00, 0x02, 0xB1, 0x40]), None); // no protocol
         assert_eq!(parse_link_notification(&[0x11, 0x01, 0x41, 0x0C, 0x02, 0xB1, 0x40]), None);
+    }
+
+    #[test]
+    fn hidpp_collections() {
+        let coll = |pid, usage_page, usage_id, output_len| HidColl { vid: 0x046D, pid, usage_page, usage_id, output_len, ..Default::default() };
+        // The G PRO 2 LIGHTSPEED on its cable, and its receiver.
+        assert!(is_short(&coll(0xC09A, 0xFF43, 0x0301, 7)) && is_long(&coll(0xC09A, 0xFF43, 0x0302, 20)));
+        assert!(is_short(&coll(0xC543, 0xFF00, 0x0001, 7)) && is_long(&coll(0xC543, 0xFF00, 0x0002, 20)));
+        assert!(!is_short(&coll(0xC09A, 0xFF43, 0x0301, 20)) && !is_long(&coll(0xC09A, 0xFF43, 0x0302, 7)));
+        assert_eq!(g_pro_by_id(&G_PRO_USB_PIDS, 0xC09A), Some("G PRO 2 LIGHTSPEED"));
     }
 
     #[test]
