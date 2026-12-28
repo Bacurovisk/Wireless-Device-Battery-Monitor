@@ -1073,7 +1073,7 @@ pub fn poll(ctx: &mut PollContext) {
             }
             let name = clean_name(hid::product_string(&c));
             let mut s = DeviceStatus {
-                key: format!("razer:{}", hex4(pid)),
+                key: key(vid, pid),
                 kind: kind(&ctx.colls, vid, pid, &name),
                 name,
                 via: if CABLES.contains(&pid) { "USB cable" } else { "Razer receiver" }.into(),
@@ -1100,7 +1100,7 @@ pub fn poll(ctx: &mut PollContext) {
                 remember_last_good(&mut last_good, &c.path, &s);
             }
             // Cable + receiver can report the same device; keep a live reading over an offline one.
-            if let Some(e) = ctx.out[first..].iter_mut().find(|o| o.name == s.name) {
+            if let Some(e) = ctx.out[first..].iter_mut().find(|o| o.name == s.name || o.key == s.key) {
                 merge_connection(e, s);
                 ctx.claim(vid, pid);
             } else {
@@ -1109,6 +1109,16 @@ pub fn poll(ctx: &mut PollContext) {
             break;
         }
     }
+}
+
+/// The Vipers whose cable and receiver ids are known are one device under the receiver's key.
+fn key(vid: u16, pid: u16) -> String {
+    let pid = match (vid, pid) {
+        VIPER_V2_PRO_CABLE => VIPER_V2_PRO_RECEIVER.1,
+        VIPER_V4_PRO_CABLE => VIPER_V4_PRO_RECEIVER.1,
+        _ => pid,
+    };
+    format!("razer:{}", hex4(pid))
 }
 
 fn merge_connection(kept: &mut DeviceStatus, other: DeviceStatus) {
@@ -1264,6 +1274,13 @@ mod tests {
             let raw = encode_low_battery_threshold(threshold).unwrap();
             assert_eq!(decode_low_battery_threshold(raw), Some(threshold));
         }
+    }
+
+    #[test]
+    fn a_viper_on_its_cable_keeps_the_receiver_key() {
+        assert_eq!(super::key(0x1532, 0x00A5), "razer:00A6");
+        assert_eq!(super::key(0x1532, 0x00E5), "razer:00E6");
+        assert_eq!(super::key(0x1532, 0x00AF), "razer:00AF");
     }
 
     #[test]
