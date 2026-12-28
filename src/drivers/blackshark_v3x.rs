@@ -25,8 +25,9 @@ use crate::hid::HidDev;
 use crate::util::{hex4, sleep_ms};
 
 const VID: u16 = 0x1532;
-/// (id, the receiver rather than the cable, the Xbox edition)
-const MODELS: [(u16, bool, bool); 4] = [(0x057D, true, false), (0x057C, false, false), (0x0A5B, true, true), (0x0A54, false, true)];
+/// (id, the same model's receiver id, the Xbox edition). The cable comes first: its reading stands
+/// for the receiver too, under the receiver's key.
+const MODELS: [(u16, u16, bool); 4] = [(0x057C, 0x057D, false), (0x057D, 0x057D, false), (0x0A54, 0x0A5B, true), (0x0A5B, 0x0A5B, true)];
 const REPORT: u8 = 0x07;
 const CMD_LEVEL: u8 = 0x80;
 const CMD_CHARGING: u8 = 0x84;
@@ -91,7 +92,8 @@ fn xbox_level(d: &HidDev) -> Option<u8> {
 }
 
 pub fn poll(ctx: &mut PollContext) {
-    for (pid, dongle, xbox) in MODELS {
+    for (pid, receiver, xbox) in MODELS {
+        let dongle = pid == receiver;
         if ctx.is_claimed(VID, pid) {
             continue;
         }
@@ -101,6 +103,7 @@ pub fn poll(ctx: &mut PollContext) {
         if let Some((at, s)) = cached.filter(|(at, _)| at.elapsed() < MIN_INTERVAL) {
             let _ = at;
             ctx.add(s, VID, pid);
+            ctx.claim(VID, receiver);
             continue;
         }
         let Some(d) = HidDev::open_feature_only(c) else { continue };
@@ -108,7 +111,7 @@ pub fn poll(ctx: &mut PollContext) {
         let measured_at = Some(crate::history::now_secs());
         let charging = !xbox && get(&d, CMD_CHARGING) == Some(1);
         let s = DeviceStatus {
-            key: format!("blackshark:{}", hex4(pid)),
+            key: format!("blackshark:{}", hex4(receiver)),
             name: if xbox { "Razer BlackShark V3 X for Xbox" } else { "Razer BlackShark V3 X" }.into(),
             kind: DeviceKind::Headset,
             via: if dongle { "2.4 GHz receiver" } else { "USB cable" }.into(),
@@ -121,12 +124,24 @@ pub fn poll(ctx: &mut PollContext) {
         };
         CACHE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(pid, (Instant::now(), s.clone()));
         ctx.add(s, VID, pid);
+        ctx.claim(VID, receiver);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_cable_stands_for_the_receiver() {
+        let coll = |pid| crate::hid::HidColl { vid: VID, pid, iface: 0, feature_len: 64, ..Default::default() };
+        let cached = |pid| (Instant::now(), DeviceStatus { key: "blackshark:057D".into(), hw: Some((VID, pid)), ..Default::default() });
+        CACHE.lock().unwrap().get_or_insert_with(HashMap::new).extend([(0x057C, cached(0x057C)), (0x057D, cached(0x057D))]);
+        let mut ctx = PollContext { colls: vec![coll(0x057D), coll(0x057C)], ..Default::default() };
+        poll(&mut ctx);
+        assert_eq!(ctx.out.len(), 1);
+        assert_eq!(ctx.out[0].hw, Some((VID, 0x057C)));
+    }
 
     #[test]
     fn frames() {

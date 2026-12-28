@@ -218,8 +218,13 @@ pub fn poll(ctx: &mut PollContext) {
             }
         }
         let (level, charging, silent) = with(pid, |s| (s.level, s.charging, s.silent));
+        // One headset, one entry: the cable's stands for the dongle's, under the dongle's key.
+        if on_cable {
+            ctx.claim(vid, pid);
+            continue;
+        }
         let mut st = DeviceStatus {
-            key: format!("razer:{}", hex4(pid)),
+            key: format!("razer:{}", hex4(dongle)),
             name: name.into(),
             kind: DeviceKind::Headset,
             via: if pid == cable { "USB cable" } else { "2.4 GHz dongle" }.into(),
@@ -228,7 +233,7 @@ pub fn poll(ctx: &mut PollContext) {
             ..Default::default()
         };
         match level {
-            Some((n, at)) if !silent && !on_cable => {
+            Some((n, at)) if !silent => {
                 st.percent = n;
                 st.measured_at = Some(at);
                 // On the cable it charges from USB; the charging report is not always sent.
@@ -243,6 +248,16 @@ pub fn poll(ctx: &mut PollContext) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cable_and_dongle_are_one_entry_under_the_dongle_key() {
+        let coll = |pid| HidColl { vid: VID, pid, usage_page: 0xFF14, input_len: 64, output_len: 64, ..Default::default() };
+        let mut ctx = PollContext { colls: vec![coll(0x057A), coll(0x0579)], ..Default::default() };
+        poll(&mut ctx);
+        assert_eq!(ctx.out.len(), 1);
+        assert_eq!((ctx.out[0].key.as_str(), ctx.out[0].hw), ("razer:057A", Some((VID, 0x0579))));
+        assert!(ctx.is_claimed(VID, 0x057A));
+    }
 
     #[test]
     fn request_checksum() {
