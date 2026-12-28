@@ -1669,6 +1669,10 @@ fn unhover() {
     }
 }
 
+fn refresh_card_if(visible: bool, showing: bool, current: Option<&str>, wanted: &str, same_window: bool, enabled: bool, redraw: impl FnOnce()) {
+    if visible && showing && same_window && enabled && current == Some(wanted) { redraw(); }
+}
+
 /// The open card of a part is drawn again, for what has changed under the mouse.
 pub(super) fn refresh_hover(a: &mut App) {
     let Some((h, key)) = HOVERED.with_borrow(Clone::clone) else { return };
@@ -1677,7 +1681,11 @@ pub(super) fn refresh_hover(a: &mut App) {
         let hwnd = HWND(h as *mut _);
         let mut win = RECT::default();
         let _ = unsafe { GetWindowRect(hwnd, &mut win) };
-        a.show_card_of(d, hwnd, at.x - win.left + r.left, at.x - win.left + r.right);
+        let current = a.card_anim.content.as_ref().map(|c| c.key.clone());
+        let enabled = settings::card_open(SETTINGS_KEY, &d.key) != settings::CardOpen::Nothing;
+        let wanted = d.key.clone();
+        refresh_card_if(a.card_anim.visible, a.card_anim.showing, current.as_deref(), &wanted, a.tip_on == hwnd, enabled,
+            || a.show_card_of(d, hwnd, at.x - win.left + r.left, at.x - win.left + r.right));
     }
 }
 
@@ -3149,6 +3157,23 @@ extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESUL
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn loose_hover_refresh_only_redraws_an_open_enabled_matching_card() {
+        let mut calls = 0;
+        for (visible, showing, current, same_window, enabled) in [
+            (false, true, Some("a"), true, true),
+            (true, false, Some("a"), true, true),
+            (true, true, Some("a"), true, false),
+            (true, true, Some("b"), true, true),
+            (true, true, Some("a"), false, true),
+        ] {
+            refresh_card_if(visible, showing, current, "a", same_window, enabled, || calls += 1);
+        }
+        assert_eq!(calls, 0);
+        refresh_card_if(true, true, Some("a"), "a", true, true, || calls += 1);
+        assert_eq!(calls, 1);
+    }
+
     #[test]
     fn a_card_moves_between_a_window_and_the_taskbar_without_closing() {
         let window = HWND(77 as *mut _);

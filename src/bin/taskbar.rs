@@ -915,6 +915,8 @@ struct App {
     /// Since when the mouse is on neither the strip nor the card: the card closes shortly after,
     /// so the mouse can move from the strip onto it.
     card_away: Option<Instant>,
+    /// Foreground full-screen state observed when the hover opened or on its last away tick.
+    hover_game_front: bool,
     /// A card opened by a click: (device key, strip). Another click or the menu closes it; the
     /// mouse leaving both the strip and the card closes it only in the "Away" mode (#439).
     card_pinned: Option<(String, HWND)>,
@@ -7722,6 +7724,7 @@ impl App {
             return;
         }
         let opening = !(self.card_anim.visible && self.card_anim.showing && self.card_anim.content.as_ref().is_some_and(|c| c.key == d.key));
+        if opening { self.remember_hover_game(true, game_in_front()); }
         if opening {
             let look = settings::dashboard_look(SETTINGS_KEY);
             if look.appearance == settings::Appearance::Taskbar {
@@ -7937,14 +7940,29 @@ impl App {
         }
     }
 
+    /// A refresh of an already open card must keep the previous observation.
+    fn remember_hover_game(&mut self, opening: bool, game: bool) {
+        if opening { self.hover_game_front = game; }
+    }
+
+    /// Only a new foreground full-screen window dismisses an unpinned hover.
+    fn hover_game_arrived(&mut self, game: bool) -> bool {
+        let arrived = !self.hover_game_front && game && self.card_pinned.is_none();
+        self.hover_game_front = game;
+        arrived
+    }
+
+    fn dismiss_hover_if_game_arrived(&mut self, game: bool) -> bool {
+        if !self.hover_game_arrived(game) { return false; }
+        self.hide_tip();
+        true
+    }
+
     /// TIMER_AWAY: keeps the card while the mouse is on it, and closes it once the mouse has been
     /// on neither the card nor the strip for a moment.
     fn away_step(&mut self) {
         let mut pt = POINT::default();
-        if self.card_pinned.is_none() && game_in_front() {
-            self.hide_tip();
-            return;
-        }
+        if self.dismiss_hover_if_game_arrived(game_in_front()) { return; }
         if unsafe { GetCursorPos(&mut pt) }.is_ok() {
             let mut under = unsafe { WindowFromPoint(pt) };
             if self.card_pinned.is_none() && under == self.tip_on && self.tip_for.is_some() {
@@ -8811,6 +8829,7 @@ impl App {
     /// The short tooltip ("Mouse: 80% (charging)") above (or beside) device `i` of `strip`.
     fn tooltip_on(&mut self, i: usize, strip: HWND, from: i32, to: i32) {
         if !popup_allowed(MENU_OPEN.load(std::sync::atomic::Ordering::Relaxed)) { return; }
+        self.remember_hover_game(true, game_in_front());
         unsafe {
             SetTimer(Some(self.main), TIMER_AWAY, 100, None);
             ui::set_tooltip_theme(self.tip, !self.light);
@@ -17512,6 +17531,34 @@ mod tests {
             assert!(app.suppress_for_tray(true));
             assert!(!app.suppress_for_tray(false));
         }
+        unsafe { DestroyWindow(owner) }.unwrap();
+    }
+
+    #[test]
+    fn hover_tracks_game_focus_changes_without_reset_on_refresh() {
+        let owner = unsafe { CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), None, WS_POPUP, 0, 0, 0, 0, None, None, None, None) }.unwrap();
+        let mut app = App { main: owner, card: owner, ..Default::default() };
+        app.card_anim.visible = true;
+        app.card_anim.showing = true;
+        app.tip_for = Some(0);
+        // Opening while a game already has focus stays open under the pointer for several ticks.
+        app.remember_hover_game(true, true);
+        for i in 0..4 {
+            assert!(!app.dismiss_hover_if_game_arrived(true));
+            app.away_step_at(owner, Instant::now() + Duration::from_secs(i));
+            assert!(app.card_anim.showing);
+        }
+        // Opening without one and refreshing does not forget the original state.
+        app.remember_hover_game(true, false);
+        app.remember_hover_game(false, true);
+        assert!(app.dismiss_hover_if_game_arrived(true));
+        assert!(!app.card_anim.showing && app.tip_for.is_none());
+        assert!(!app.dismiss_hover_if_game_arrived(true));
+        assert!(!app.hover_game_arrived(false));
+        assert!(app.hover_game_arrived(true));
+        app.card_pinned = Some(("pinned".into(), HWND::default()));
+        assert!(!app.hover_game_arrived(false));
+        assert!(!app.hover_game_arrived(true));
         unsafe { DestroyWindow(owner) }.unwrap();
     }
 
