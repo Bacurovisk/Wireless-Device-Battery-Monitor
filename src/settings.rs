@@ -1229,6 +1229,50 @@ pub fn move_device_settings(settings_key: &str, from: &str, to: &str) {
     }
 }
 
+/// A cable now read under its receiver's key: what was saved under the cable key moves there, once
+/// (values already on the receiver win). Nothing is written when nothing was saved.
+pub fn move_cable_settings(settings_key: &str, from: &str, to: &str) {
+    let done = sub(settings_key, "CableKeys");
+    if inst::open(HKCU, &done, false).is_some_and(|k| k.get(from).is_some()) {
+        return;
+    }
+    let merged = merged_targets(settings_key);
+    let saved = DEVICE_SUBKEYS
+        .iter()
+        .chain(["Seen", "Known", "HideDpi"].iter())
+        .any(|name| inst::open(HKCU, &sub(settings_key, name), false).is_some_and(|k| k.get(from).is_some()));
+    if !saved && !merged.values().any(|t| t == from) {
+        return;
+    }
+    // The two joined by hand are what the driver now does; other joins into the cable follow it.
+    if merged.get(from).is_some_and(|t| t == to) {
+        clear_merged(settings_key, from);
+    }
+    for (member, _) in merged.iter().filter(|(_, t)| *t == from) {
+        if member == to {
+            clear_merged(settings_key, member);
+        } else {
+            set_merged(settings_key, member, to);
+        }
+    }
+    let days = keep_days(settings_key, from).max(keep_days(settings_key, to));
+    move_device_settings(settings_key, from, to);
+    set_keep_days(settings_key, to, days);
+    if let Some(k) = inst::open(HKCU, &sub(settings_key, "HideDpi"), true) {
+        if k.get(to).is_none() {
+            let _ = k.copy_value(&k, from, to);
+        }
+        k.delete_value(from);
+    }
+    // Its status line would stay as a second, never connected device.
+    if let Some(k) = inst::open(HKCU, &sub(settings_key, "Known"), true) {
+        k.delete_value(from);
+    }
+    if let Some(k) = inst::create(HKCU, &done) {
+        let _ = k.set_string(from, to);
+    }
+}
+
 /// Separating `member` from `target`: `member` gets its settings back, `target` loses what the join
 /// copied onto it (unless changed since) and gets its own status line back.
 pub fn restore_device_settings(settings_key: &str, member: &str, target: &str) {

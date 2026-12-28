@@ -8740,6 +8740,13 @@ impl App {
         apply_legacy_receiver_keys(&mut fresh);
         self.canonicalize(&mut fresh);
         self.keep_other_connections(&mut fresh);
+        // A device on its cable, read under its receiver's key: a quick read that did not include
+        // the cable neither dims nor replaces it (unplugging the cable starts a full read).
+        fresh.retain(|s| {
+            !self.devices.get(&s.key).map(|t| &t.status).is_some_and(|shown| {
+                shown.connected && !shown.asleep && shown.hw != s.hw && shown.hw.is_some_and(|hw| !ids.contains(&hw)) && (!s.connected || shown.via == "USB cable")
+            })
+        });
         let keys: HashSet<String> = fresh.iter().map(|s| s.key.clone()).collect();
         self.devices.retain(|k, t| {
             if self.merged.contains_key(k) {
@@ -12874,6 +12881,37 @@ fn commit_history_edit(
     Ok(())
 }
 
+/// (cable key, receiver key) of the devices whose cable is now read under the receiver's key.
+const CABLE_KEYS: [(&str, &str); 10] = [
+    ("atk-serial:11CA", "atk-serial:11CB"),
+    ("atk-serial:1203", "atk-serial:1204"),
+    ("razer:0579", "razer:057A"),
+    ("razer:0576", "razer:0577"),
+    ("razer:0A4E", "razer:0A55"),
+    ("razer:0A51", "razer:0A58"),
+    ("blackshark:057C", "blackshark:057D"),
+    ("blackshark:0A54", "blackshark:0A5B"),
+    ("razer:00A5", "razer:00A6"),
+    ("razer:00E5", "razer:00E6"),
+];
+
+/// Moves the measurements and then the settings saved under a cable key. The settings stay where
+/// they are while the history cannot be saved; the next start tries again.
+fn move_cable_keys(settings_key: &str, history: &mut batteryhub::history::History, writer: &mut batteryhub::history::HistoryWriter, path: &std::path::Path, gap: u64) {
+    let moved = commit_history_edit(history, writer, path, |h| {
+        for (cable, receiver) in CABLE_KEYS {
+            h.merge_series(cable, receiver, gap);
+        }
+    });
+    if let Err(e) = moved {
+        dbg_log(&format!("cannot move the history of cable keys: {e}"));
+        return;
+    }
+    for (cable, receiver) in CABLE_KEYS {
+        settings::move_cable_settings(settings_key, cable, receiver);
+    }
+}
+
 fn menu_history_edit(edit: impl FnOnce(&mut App) -> std::io::Result<()>) -> bool {
     let Some((main, result)) = with_app(|a| (a.main, edit(a))) else { return false };
     if let Err(error) = result {
@@ -15303,9 +15341,11 @@ fn main() {
             if RegisterShellHookWindow(main).as_bool() {
                 a.shell_msg = RegisterWindowMessageW(w!("SHELLHOOK"));
             }
+            // Before anything reads the settings or the history of a device.
+            a.history = batteryhub::history::History::load(EDITION, SETTINGS_KEY);
+            move_cable_keys(SETTINGS_KEY, &mut a.history, &mut a.history_writer, &history_path(), batteryhub::history::gap_limit(refresh_minutes()));
             a.refresh_settings();
             a.create_tooltip();
-            a.history = batteryhub::history::History::load(EDITION, SETTINGS_KEY);
             a.names = settings::names(SETTINGS_KEY);
             a.merged = settings::merged_targets(SETTINGS_KEY);
             a.hidden = settings::hidden(SETTINGS_KEY).into();
@@ -16913,6 +16953,71 @@ mod tests {
         app.merge(vec![initial]);
         let tracked = app.devices.get(key).unwrap();
         assert_eq!((tracked.status.percent, tracked.status.awaiting_report, tracked.status.measured_at), (84, false, Some(120)));
+    }
+
+    #[test]
+    fn a_mouse_on_its_cable_and_its_silent_receiver_slot_are_one_mouse() {
+        let reading = |key: &str, pid, connected, percent| DeviceStatus { key: key.into(), kind: DeviceKind::Mouse, hw: Some((0x046D, pid)), connected, percent, ..Default::default() };
+        let cable = reading("logi:unit:X", 0xC09A, true, 60);
+        let slot = reading("logi:C543:1", 0xC543, false, -1);
+        for fresh in [vec![cable.clone(), slot.clone()], vec![slot.clone(), cable.clone()]] {
+            let mut app = App { forgot_at: batteryhub::history::now_secs(), ..Default::default() };
+            app.merge(fresh);
+            assert_eq!(app.devices.keys().collect::<Vec<_>>(), ["logi:unit:X"]);
+            assert!(app.devices["logi:unit:X"].status.connected);
+        }
+    }
+
+    #[test]
+    fn a_quick_read_of_the_receiver_leaves_the_device_on_its_cable() {
+        let (cable, receiver) = ((1, 2), (1, 3));
+        let reading = |hw, connected, percent| DeviceStatus { key: "one".into(), hw: Some(hw), connected, percent, via: if hw == cable { "USB cable".into() } else { "2.4 GHz receiver".into() }, ..Default::default() };
+        let mut app = App { forgot_at: batteryhub::history::now_secs(), ..Default::default() };
+        app.merge(vec![reading(cable, true, 60)]);
+        for quick in [reading(receiver, false, -1), reading(receiver, true, 10)] {
+            app.on_quick_result(vec![quick], &[receiver]);
+            let shown = &app.devices["one"].status;
+            assert_eq!((shown.hw, shown.percent, shown.asleep), (Some(cable), 60, false));
+        }
+        // Asleep on the cable: the receiver's live reading comes through.
+        app.devices.get_mut("one").unwrap().status.asleep = true;
+        app.on_quick_result(vec![reading(receiver, true, 10)], &[receiver]);
+        let shown = &app.devices["one"].status;
+        assert_eq!((shown.hw, shown.percent, shown.asleep), (Some(receiver), 10, false));
+    }
+
+    #[test]
+    fn what_was_saved_under_a_cable_key_moves_to_the_receiver_once() {
+        let sk = format!(r"Software\BatteryHubTest-cable-keys-{}", std::process::id());
+        let path = std::env::temp_dir().join(format!("batteryhub-test-cable-keys-{}.bin", std::process::id()));
+        let (mut history, mut writer) = (batteryhub::history::History::default(), Default::default());
+        let now = batteryhub::history::now_secs();
+        // Only the cable was used (Viper V2 Pro), and both were (Viper V4 Pro).
+        history.record("razer:00A5", now - 100, 80, false, false, 960);
+        assert!(settings::set_dpi_hidden(&sk, "razer:00A5", true));
+        assert!(settings::set_kept(&sk, "razer:00A5", true));
+        assert!(settings::set_card_chart(&sk, "razer:00A5", false));
+        assert!(settings::set_card_chart(&sk, "razer:00E5", true));
+        assert!(settings::set_card_chart(&sk, "razer:00E6", false));
+        history.record("razer:00E5", now - 100, 70, false, false, 960);
+        history.record("razer:00E6", now - 50, 60, false, false, 960);
+        let mut run = |history: &mut batteryhub::history::History| {
+            move_cable_keys(&sk, history, &mut writer, &path, 960);
+            (
+                ["razer:00A5", "razer:00A6", "razer:00E5", "razer:00E6"].map(|k| (history.latest(k).map(|p| p.level), settings::card_chart(&sk, k))),
+                settings::kept(&sk),
+                settings::dpi_hidden(&sk),
+            )
+        };
+        let first = run(&mut history);
+        let second = run(&mut history);
+        let _ = std::fs::remove_file(&path);
+        assert!(batteryhub::install::delete_tree(batteryhub::install::HKCU, &sk));
+        assert_eq!((first.0[0].0, first.0[1]), (None, (Some(80), false)));
+        assert_eq!((first.0[2].0, first.0[3]), (None, (Some(60), false))); // the receiver's setting stays
+        assert_eq!(first.1, HashSet::from(["razer:00A6".to_string()]));
+        assert_eq!(first.2, HashSet::from(["razer:00A6".to_string()]));
+        assert_eq!(first, second);
     }
 
     #[test]
