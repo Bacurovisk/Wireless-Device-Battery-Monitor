@@ -5,6 +5,10 @@ use super::*;
 use crate::palettes;
 use crate::settings::{Appearance, DashboardLook, SCALE_STEP, SCALES};
 
+fn same_theme(current: &Theme, next: &Theme, appearance: Appearance) -> bool {
+    current.name == next.name && current.dark == next.dark && (appearance != Appearance::Taskbar || current.accent == next.accent)
+}
+
 // The design's measures.
 const HEIGHT: f32 = 239.0;
 const PAD: f32 = 19.0;
@@ -164,7 +168,7 @@ impl Dash {
     /// Takes the theme for the look and for what Windows uses at the moment.
     pub(super) fn refresh_theme(&mut self) {
         let theme = Theme::for_look(&self.look, crate::ui::apps_are_light());
-        if self.theme.name == theme.name && self.theme.dark == theme.dark {
+        if same_theme(&self.theme, &theme, self.look.appearance) {
             return;
         }
         self.close_dpi_edit();
@@ -574,6 +578,32 @@ mod tests {
             ppm.extend(b.px().iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]));
             std::fs::write(format!(".git/t193/switch-{name}.ppm"), ppm).unwrap();
         }
+    }
+
+    #[test]
+    #[ignore = "writes preview picture"]
+    fn taskbar_orange_switch_preview() {
+        let mut d = panel();
+        d.theme = Theme::taskbar(false, Some(0xff0c6bf7));
+        d.look.appearance = Appearance::Taskbar;
+        let (w,h) = (430, 250);
+        let mut b = Buffer::new(w,h).unwrap();
+        d.draw_appearance(&mut b, 0, 0, w);
+        let mut ppm = format!("P6 {w} {h} 255\n").into_bytes();
+        ppm.extend(b.px().iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]));
+        std::fs::write(".git/t195/switch-orange.ppm", ppm).unwrap();
+    }
+
+    #[test]
+    fn only_taskbar_refreshes_for_an_accent_change() {
+        let current = Theme::dark();
+        let mut next = current;
+        next.accent = crate::ui::rgb(247, 107, 12);
+        assert!(same_theme(&current, &next, Appearance::Dark));
+        assert!(same_theme(&current, &next, Appearance::Light));
+        assert!(same_theme(&current, &next, Appearance::System));
+        assert!(!same_theme(&current, &next, Appearance::Taskbar));
+        assert!(same_theme(&current, &current, Appearance::Taskbar));
     }
 
     #[test]

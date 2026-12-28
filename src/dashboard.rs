@@ -4017,8 +4017,8 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 with(|d| d.invalidate());
                 LRESULT(0)
             }
-            WM_SETTINGCHANGE => {
-                // Windows switched between light and dark apps.
+            WM_SETTINGCHANGE | WM_DWMCOLORIZATIONCOLORCHANGED => {
+                // Windows changed the light/dark setting or accent.
                 with(|d| d.refresh_theme());
                 LRESULT(0)
             }

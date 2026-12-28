@@ -56,10 +56,32 @@ pub struct Theme {
 impl Theme {
     pub fn for_look(look: &crate::settings::DashboardLook, apps_are_light: bool) -> Self {
         if look.appearance == crate::settings::Appearance::Taskbar {
-            if apps_are_light { Self::light() } else { Self::dark() }
+            Self::taskbar(apps_are_light, windows_accent())
         } else {
             Self::of(look.palette(apps_are_light))
         }
+    }
+
+    /// Taskbar mode uses the uncached Windows DWM accent, encoded as 0xAABBGGRR.
+    pub fn taskbar(light: bool, abgr: Option<u32>) -> Self {
+        let mut t = if light { Self::light() } else { Self::dark() };
+        if let Some(value) = abgr {
+            let accent = COLORREF(value & 0x00ff_ffff);
+            t.accent = readable_accent(accent, if light { t.bg } else { t.card });
+            t.hot = t.accent;
+            t.blue = t.accent;
+            t.on_accent = contrasting_text(t.accent);
+        }
+        t
+    }
+
+    /// Adjust the actual card colour separately, because it may match Windows' accent.
+    pub fn for_card_background(mut self, bg: COLORREF) -> Self {
+        self.accent = readable_accent(self.accent, bg);
+        self.hot = self.accent;
+        self.blue = self.accent;
+        self.on_accent = contrasting_text(self.accent);
+        self
     }
 
     pub fn current() -> Self {
@@ -121,6 +143,37 @@ impl Theme {
             button_hover: rgb(246, 246, 246),
         }
     }
+}
+
+fn windows_accent() -> Option<u32> {
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RegGetValueW, RRF_RT_REG_DWORD};
+    let mut value = 0u32;
+    let mut size = std::mem::size_of::<u32>() as u32;
+    unsafe { RegGetValueW(HKEY_CURRENT_USER, windows::core::w!("Software\\Microsoft\\Windows\\DWM"), windows::core::w!("AccentColor"), RRF_RT_REG_DWORD, None, Some((&mut value as *mut u32).cast()), Some(&mut size)) }.is_ok().then_some(value)
+}
+
+fn luminance(c: COLORREF) -> f64 {
+    let (r, g, b) = split(c);
+    let linear = |v: u8| { let x = f64::from(v) / 255.0; if x <= 0.04045 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) } };
+    0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+}
+
+pub fn contrast(a: COLORREF, b: COLORREF) -> f64 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+fn contrasting_text(c: COLORREF) -> COLORREF {
+    let black = rgb(0, 0, 0); let white = rgb(255, 255, 255);
+    if contrast(c, black) >= contrast(c, white) { black } else { white }
+}
+
+pub fn readable_accent(c: COLORREF, bg: COLORREF) -> COLORREF {
+    if contrast(c, bg) >= 3.0 { return c; }
+    let black = rgb(0, 0, 0); let white = rgb(255, 255, 255);
+    let target = if contrast(white, bg) >= contrast(black, bg) { white } else { black };
+    // Integer steps make the first readable colour deterministic and preserve the original hue.
+    (1..=255).map(|i| mix(c, target, i as f32 / 255.0)).find(|&v| contrast(v, bg) >= 3.0).unwrap_or(target)
 }
 
 /// 0xRRGGBB as a colour.
@@ -1163,6 +1216,26 @@ pub fn earbuds_icon(size: i32, left_on: bool, right_on: bool) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn taskbar_accent_uses_abgr_and_stays_readable() {
+        use super::*;
+        let none = Theme::taskbar(false, None);
+        assert_eq!(none.accent, Theme::dark().accent);
+        let orange = Theme::taskbar(false, Some(0xff0c6bf7));
+        assert_eq!(orange.accent, rgb(247, 107, 12));
+        for light in [false, true] {
+            for raw in [0xff000000, 0xffffffff, 0xff0c6bf7, 0xff00ffff] {
+                let t = Theme::taskbar(light, Some(raw));
+                assert!(contrast(t.accent, t.bg) >= 3.0);
+                assert!(contrast(t.accent, t.card) >= 3.0);
+                assert!(contrast(t.accent, t.on_accent) >= 4.5);
+                assert_eq!((t.accent, t.hot, t.blue), (t.accent, t.accent, t.accent));
+                for bg in [t.bg, t.accent, rgb(44,44,44), rgb(249,249,249)] {
+                    assert!(contrast(t.for_card_background(bg).accent, bg) >= 3.0);
+                }
+            }
+        }
+    }
     use super::*;
 
     /// A shape is drawn in two ways, the middle without measuring: no pixel may tell them apart.

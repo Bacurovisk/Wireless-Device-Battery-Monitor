@@ -1226,6 +1226,20 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "writes preview picture"]
+    fn taskbar_orange_card_preview() {
+        let t = Theme::taskbar(false, Some(0xff0c6bf7)).for_card_background(rgb(44,44,44));
+        let mut a = sample_app(t, 1.0, false);
+        a.card_taskbar_colors = Some((rgb(44,44,44), rgb(70,70,70)));
+        let d = mouse(60);
+        let r = a.render_card(&d, batteryhub::history::now_secs(), None);
+        let mut sheet = Sheet { cards: Vec::new(), backdrop: rgb(120,120,120) };
+        sheet.add(&r, &a.card_look(&d), 1.0);
+        sheet.save("orange-195", 1);
+        std::fs::copy("target/previews/card-orange-195.png", ".git/t195/card-orange.png").unwrap();
+    }
+
+    #[test]
     fn taskbar_card_uses_sampled_colours_unless_grey_wins() {
         let mut a = sample_app(Theme::dark(), 1.0, false);
         let d = mouse(60);
