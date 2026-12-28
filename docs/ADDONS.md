@@ -683,7 +683,7 @@ press <key> <view> <x> <y> <w> <scale>
 
 ### The menu
 
-An add-on can add rows to the menu of its widgets. A row that is chosen sends its `command`:
+An add-on can add rows to the common right-click menu of its taskbar and loose widgets, including widgets that show card readings. A row that is chosen sends its `command`:
 
 ```json
 {"menu": [{"command": "zone", "name": "Time zone...", "glyph": "E823", "on": false}]}

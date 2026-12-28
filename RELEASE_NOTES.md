@@ -14,6 +14,8 @@ Already installed? Use *Check for updates...* in the right-click menu (v1.1 and 
 
 ## Unreleased
 
+- Unified taskbar widget menus and position locking; improved menu and hover behaviour over games.
+
 - Add-on wheel shortcuts now work only over their widget.
 
 - Taskbar appearance follows the Windows accent colour.

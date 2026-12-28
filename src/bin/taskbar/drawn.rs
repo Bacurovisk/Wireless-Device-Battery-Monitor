@@ -842,3 +842,18 @@ pub(super) fn serve(id: &str, line: &str) -> Option<String> {
     let areas: Vec<String> = p.areas.iter().map(|r| format!("{r:?}")).collect();
     Some(format!("{{\"drawn\":\"{key}\",\"w\":{},\"h\":{},\"next\":{},\"look\":\"{}\",\"areas\":[{}],\"backed\":{}}}", p.w, p.h, p.next, p.look, areas.join(","), p.backed))
 }
+
+#[cfg(test)]
+#[test]
+fn drawn_and_card_reading_widgets_share_addon_menu_rows() {
+    let id = "test-menu-shared-196";
+    let widget = |key, draw, card| Widget { key, id, name: String::new(), draw, highlight: false, hover: true, glyph: 'x', setting: None, card, device: None, copy: false };
+    lock(&WIDGETS).extend([widget("test-menu-drawn-196", true, None), widget("test-menu-reading-196", false, Some("sys:test-menu-reading-196".into()))]);
+    let row = Row { command: "toggle".into(), name: "Test".into(), glyph: 'x', on: true };
+    lock(&OWN).push(Own { id, widgets: Vec::new(), readings: Vec::new(), menu: vec![row.clone()] });
+    let drawn = menu_of(std::iter::once("test-menu-drawn-196"));
+    let reading = menu_of(std::iter::once("test-menu-reading-196"));
+    lock(&OWN).retain(|o| o.id != id);
+    lock(&WIDGETS).retain(|w| w.id != id);
+    assert!(drawn == vec![(id, row)] && drawn == reading);
+}

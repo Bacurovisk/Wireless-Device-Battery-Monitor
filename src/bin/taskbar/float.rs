@@ -16,7 +16,6 @@ const HOME_MS: f32 = 420.0;
 const ROOM: f32 = 18.0;
 const MORPH_MS: f32 = 340.0;
 /// A menu of ours is open: the windows do not put themselves back on top of it.
-static MENU_UP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub(super) const FULLSCREEN_LABEL: &str = batteryhub::i18n::n_("Hide floating widgets in full screen");
 
 pub(super) fn hide_in_fullscreen() -> bool {
@@ -2738,90 +2737,12 @@ fn sorted(keys: &[String], parts: &[(String, RECT)], held: &str, pt: POINT) -> O
 const MENU_HOME: usize = 1;
 const MENU_SPLIT: usize = 2;
 const MENU_LOCK: usize = 3;
-const MENU_ALL: usize = 4;
 const MENU_HOME_ONE: usize = 5;
 const MENU_FULLSCREEN: usize = 6;
 const MENU_DUPLICATE: usize = 7;
 const MENU_REMOVE: usize = 8;
 /// The rows the add-ons have in the menu come from here on.
 const MENU_ROWS: usize = 41;
-
-/// The right-click menu of a loose widget, or (`taskbar`) of one an add-on draws on the taskbar,
-/// with the add-on's own `rows`.
-fn ask(main: HWND, owner: HWND, over_game: bool, locked: bool, rows: &[(&'static str, drawn::Row)]) -> usize {
-    unsafe {
-        let Ok(m) = CreatePopupMenu() else { return 0 };
-        let mut icons = ui::MenuIcons::owner_drawn();
-        let mut add = |id: usize, text: &str, glyph: char, on: bool| {
-            let _ = AppendMenuW(m, MF_STRING | if on { MF_CHECKED } else { MF_ENABLED }, id, &windows::core::HSTRING::from(tr(text)));
-            icons.set(m, id as u32, false, glyph);
-        };
-        if !rows.is_empty() {
-            for (i, (_, r)) in rows.iter().enumerate() {
-                add(MENU_ROWS + i, &r.name, r.glyph, r.on);
-            }
-            let _ = AppendMenuW(m, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
-        }
-        add(MENU_LOCK, batteryhub::i18n::n_("Lock position"), '\u{E72E}', locked);
-        add(MENU_ALL, batteryhub::i18n::n_("Settings"), ui::glyph::SETTINGS, false);
-        add(MENU_DASHBOARD, "Dashboard...", ui::glyph::DASHBOARD, false);
-        let mut pt = POINT::default();
-        let _ = GetCursorPos(&mut pt);
-        let foreground = if over_game { take_foreground(main) } else { let _ = SetForegroundWindow(owner); GetForegroundWindow() == owner };
-        let modern = ui::ModernMenu::apply(m, &icons, owner, menu_surface(menu_theme()));
-        MENU_UP.store(true, std::sync::atomic::Ordering::Relaxed);
-        let start = Instant::now();
-        let (mut id, input) = menu_session::track_simple(m, owner, pt);
-        let elapsed = start.elapsed();
-        let retry = retry_game_menu(over_game, false, id, elapsed, input);
-        if over_game { batteryhub::applog::info("menu", &format!("game path=addon foreground={foreground} duration_ms={} reopened={retry}", elapsed.as_millis())); }
-        if retry {
-            let foreground = take_foreground(main);
-            let start = Instant::now();
-            (id, _) = menu_session::track_simple(m, main, pt);
-            batteryhub::applog::info("menu", &format!("game path=addon-retry foreground={foreground} duration_ms={} reopened=false", start.elapsed().as_millis()));
-        }
-        MENU_UP.store(false, std::sync::atomic::Ordering::Relaxed);
-        // So that a click elsewhere closes the next menu too (Windows' own advice for TrackPopupMenu).
-        let _ = PostMessageW(Some(owner), WM_NULL, WPARAM(0), LPARAM(0));
-        drop(modern);
-        let _ = DestroyMenu(m);
-        id
-    }
-}
-
-const MENU_DASHBOARD: usize = 40;
-
-fn open_dashboard() {
-    if let Some((first, _)) = with_app(|a| a.dashboard_devices().into_iter().next()).flatten() {
-        device_action(&first, settings::DeviceAction::Dashboard(0), None);
-    } else {
-        let empty = DeviceStatus { key: "settings:empty".into(), name: "BatteryHub".into(), connected: false, ..Default::default() };
-        batteryhub::dashboard::open(&empty, &empty.name, 0);
-    }
-}
-
-/// The right-click menu of a widget on the taskbar that an add-on draws. False: the usual menu is
-/// wanted.
-pub(super) fn drawn_menu(strip: HWND) -> bool {
-    let Some(_guard) = MenuGuard::enter() else {
-        menu_later(strip);
-        return true;
-    };
-    let Some((main, slot)) = with_app(|a| Some((a.main, *a.sensor_kinds.get(&(strip.0 as isize))?))).flatten() else { return true };
-    let Some(id) = drawn::owner(slot) else { return false };
-    let bar = with_app(|a| a.bar_of(strip)).unwrap_or_default();
-    let over_game = menu_over_game(full_screen_app_running(), menu_covering_window(bar));
-    let owner = if over_game { main } else { unsafe { menu_owner(main, Some(strip)) } };
-    let (rows, locked) = (drawn::menu_of(std::iter::once(slot)), sections::locked(id));
-    match ask(main, owner, over_game, locked, &rows) {
-        MENU_ALL => return false,
-        MENU_LOCK => drop(batteryhub::addons::store::set(id, "Lock", if locked { "0" } else { "1" })),
-        MENU_DASHBOARD => open_dashboard(),
-        row => rows.get(row.wrapping_sub(MENU_ROWS)).into_iter().for_each(drawn::chosen),
-    }
-    true
-}
 
 /// One widget of a shared window flies home, the rest stay.
 fn home_one(hwnd: HWND, key: &str, corner: POINT) {
@@ -2895,9 +2816,9 @@ pub(super) fn is_group_id(id: usize) -> bool {
     (GROUP_IDS..GROUP_IDS_END).contains(&id)
 }
 
-/// A menu of a loose widget (or of one an add-on draws) is open.
-pub(super) fn menu_up() -> bool {
-    MENU_UP.load(std::sync::atomic::Ordering::Relaxed)
+/// Whether the current menu belongs to a loose widget.
+pub(super) fn has_menu_target() -> bool {
+    MENU_FLOAT.load(std::sync::atomic::Ordering::Relaxed) != 0
 }
 
 /// The rows of the loose widget whose menu this is, then a line; nothing for any other menu.
@@ -2945,7 +2866,7 @@ pub(super) fn group_command(id: usize) -> bool {
 
 fn menu(hwnd: HWND) {
     let h = hwnd.0 as isize;
-    if MENU_OPEN.load(std::sync::atomic::Ordering::SeqCst) || menu_up() {
+    if MENU_OPEN.load(std::sync::atomic::Ordering::SeqCst) {
         menu_later(hwnd);
         return;
     }
@@ -3179,7 +3100,13 @@ extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESUL
                 }
                 LRESULT(0)
             }
+            WM_OPEN_QUEUED_MENU => {
+                MENU_REOPEN_POSTED.store(false, std::sync::atomic::Ordering::SeqCst);
+                if drag().is_none() { menu(hwnd); }
+                LRESULT(0)
+            }
             WM_RBUTTONUP => {
+                if MENU_REOPEN_POSTED.load(std::sync::atomic::Ordering::SeqCst) { return LRESULT(0); }
                 if drag().is_none() {
                     menu(hwnd);
                 }

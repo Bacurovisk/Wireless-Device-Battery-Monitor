@@ -108,6 +108,7 @@ const WM_NOISE_DONE: u32 = WM_APP + 38;
 const WM_MOUSE_SETTING_DONE: u32 = WM_APP + 36;
 /// A background listener received the first reading or a level/charging change.
 const WM_RAPOO_PUSH: u32 = WM_APP + 35;
+const WM_OPEN_QUEUED_MENU: u32 = WM_APP + 46;
 
 thread_local! {
     /// The dashboard whose action is running: it owns the dialogs that action opens, so they show
@@ -368,6 +369,7 @@ static MENU_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool:
 /// even if opening the menu returns early.
 /// A window right-clicked while a menu was open: that menu closes and this one's opens after it.
 static MENU_WANTED: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+static MENU_REOPEN_POSTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn menu_later(from: HWND) {
     MENU_WANTED.store(from.0 as isize, std::sync::atomic::Ordering::SeqCst);
@@ -380,8 +382,9 @@ fn menu_later(from: HWND) {
 fn menu_wanted_now() {
     let h = MENU_WANTED.swap(0, std::sync::atomic::Ordering::SeqCst);
     if h != 0 {
-        unsafe {
-            let _ = PostMessageW(Some(HWND(h as *mut _)), WM_RBUTTONUP, WPARAM(0), LPARAM(0));
+        MENU_REOPEN_POSTED.store(true, std::sync::atomic::Ordering::SeqCst);
+        if unsafe { PostMessageW(Some(HWND(h as *mut _)), WM_OPEN_QUEUED_MENU, WPARAM(0), LPARAM(0)) }.is_err() {
+            MENU_REOPEN_POSTED.store(false, std::sync::atomic::Ordering::SeqCst);
         }
     }
 }
@@ -503,6 +506,9 @@ const ID_BEDTIME_NOT_GAMES: usize = 311;
 const ID_BEDTIME_NOT_VIDEOS: usize = 312;
 const ID_BEDTIME_TEST: usize = 313;
 /// "Move several at once": one item per widget of `link_names`, the ticked ones in `LinkedSlots`.
+const ID_TASKBAR_LOCK: usize = 62_000;
+const ID_TASKBAR_ROW: usize = 62_001;
+const ID_TASKBAR_ROW_END: usize = 62_100;
 const ID_LINK_FIRST: usize = 61_500;
 const ID_LINK_END: usize = 61_600;
 const ID_UNLINK_ALL: usize = 325;
@@ -7692,6 +7698,8 @@ impl App {
     /// The card of `d`, beside the part `from`..`to` of the window `strip` (a widget, on or off
     /// the taskbar).
     fn show_card_of(&mut self, d: DeviceStatus, strip: HWND, from: i32, to: i32) {
+        if !popup_allowed(MENU_OPEN.load(std::sync::atomic::Ordering::Relaxed)) { return; }
+        unsafe { SetTimer(Some(self.main), TIMER_AWAY, 100, None); }
         if self.card.0.is_null() {
             self.card = create_card(self.main);
         }
@@ -7918,12 +7926,30 @@ impl App {
     /// on neither the card nor the strip for a moment.
     fn away_step(&mut self) {
         let mut pt = POINT::default();
+        if self.card_pinned.is_none() && game_in_front() {
+            self.hide_tip();
+            return;
+        }
         if unsafe { GetCursorPos(&mut pt) }.is_ok() {
-            self.away_step_at(unsafe { WindowFromPoint(pt) }, Instant::now());
+            let mut under = unsafe { WindowFromPoint(pt) };
+            if self.card_pinned.is_none() && under == self.tip_on && self.tip_for.is_some() {
+                let mut local = pt;
+                if unsafe { ScreenToClient(under, &mut local) }.as_bool() {
+                    let pos = if self.strip_vertical(under) { local.y } else { local.x };
+                    let hit = self.view(under).and_then(|v| v.hits.iter().find(|h| pos >= h.0 && pos < h.1).map(|h| h.2));
+                    if hit != self.tip_for { under = HWND::default(); }
+                }
+            }
+            self.away_step_at(under, Instant::now());
         }
     }
 
     fn away_step_at(&mut self, under: HWND, now: Instant) {
+        if !self.card_anim.showing && (self.tip.0.is_null() || !unsafe { IsWindowVisible(self.tip) }.as_bool()) {
+            unsafe { let _ = KillTimer(Some(self.main), TIMER_AWAY); }
+            self.card_away = None;
+            return;
+        }
         // A clicked card in the default mode is not bound to the mouse at all; a chip menu
         // or the in-place DPI editor keeps it open as well, wherever the mouse is.
         if !closes_when_away(self.card_pinned.is_some(), self.card_dismiss)
@@ -7934,8 +7960,8 @@ impl App {
             return;
         }
         // WindowFromPoint skips hidden windows, including an auto-hidden strip.
-        if self.card_anim.showing && !under.0.is_null()
-            && (under == self.card || self.strip_windows().any(|strip| under == strip) || float::has_card(under))
+        if !under.0.is_null()
+            && (under == self.card || under == self.tip_on || self.card_pinned.as_ref().is_some_and(|p| p.1 == under) || float::has_card(under))
         {
             self.card_away = None;
             return;
@@ -8337,6 +8363,7 @@ impl App {
     /// switch between devices (background glides and stretches, contents cross-fade). Drawn
     /// straight into the card's bitmap: no allocation per frame.
     fn card_frame(&mut self, t: f32) {
+        if !popup_allowed(MENU_OPEN.load(std::sync::atomic::Ordering::Relaxed)) { return; }
         if self.card.0.is_null() {
             return;
         }
@@ -8605,9 +8632,7 @@ impl App {
             self.set_hovered(HWND::default(), None);
             return;
         }
-        unsafe {
-            let _ = KillTimer(Some(self.main), TIMER_AWAY);
-        }
+        // Keep TIMER_AWAY running while the hover is visible, even without WM_MOUSELEAVE.
         // The hover highlight (like Windows' own taskbar buttons) in every mode, "Nothing" included.
         if wants_glow {
             self.set_hovered(on, hit.map(|(index, _, _)| index));
@@ -8752,7 +8777,9 @@ impl App {
 
     /// The short tooltip ("Mouse: 80% (charging)") above (or beside) device `i` of `strip`.
     fn tooltip_on(&mut self, i: usize, strip: HWND, from: i32, to: i32) {
+        if !popup_allowed(MENU_OPEN.load(std::sync::atomic::Ordering::Relaxed)) { return; }
         unsafe {
+            SetTimer(Some(self.main), TIMER_AWAY, 100, None);
             ui::set_tooltip_theme(self.tip, !self.light);
             let text = self.strip_device(strip, i).map_or_else(|| tr("BatteryHub: no devices found"), |d| tip_of(&d));
             let mut text: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
@@ -11014,6 +11041,8 @@ unsafe fn take_foreground(window: HWND) -> bool {
 }
 
 fn menu_over_game(reported: bool, covering: bool) -> bool { reported || covering }
+fn resume_hover_after_menu(over_game: bool, another_pending: bool) -> bool { !over_game && !another_pending }
+fn popup_allowed(menu_open: bool) -> bool { !menu_open }
 fn menu_cover_candidate(visible: bool, iconic: bool, desktop: bool, cloaked: bool, covers_screen: bool, transparent: bool) -> bool {
     visible && !iconic && !desktop && !cloaked && covers_screen && !transparent
 }
@@ -11887,7 +11916,7 @@ enum MenuContinuation {
 fn menu_continuation(id: usize, devices: &[DeviceStatus]) -> MenuContinuation {
     use MenuContinuation::{Close, Restore, Update};
     use settings::{DeviceAction, ProfileAction};
-    if float::is_group_id(id) {
+    if float::is_group_id(id) || id == ID_TASKBAR_LOCK || (ID_TASKBAR_ROW..ID_TASKBAR_ROW_END).contains(&id) {
         return Close;
     }
     if let Some((_, action)) = settings::decode_profile_menu_id(id) {
@@ -11951,12 +11980,6 @@ struct MenuEntries {
 
 unsafe fn show_menu(from: Option<HWND>) {
     // A menu keeps its owner in place across settings changes and restoration.
-    if float::menu_up() {
-        if let Some(f) = from {
-            menu_later(f);
-        }
-        return;
-    }
     let Some(guard) = MenuGuard::enter() else {
         if let Some(f) = from {
             menu_later(f);
@@ -11988,7 +12011,11 @@ unsafe fn show_menu_once(
         use std::rc::Rc;
 
         let (main, taskbar, devices) = with_app(|a| {
-            if panel.is_none() { a.hide_tip(); }
+            if panel.is_none() {
+                batteryhub::dpi_inline::close();
+                a.hide_tip();
+                if a.card_anim.visible { a.finish_card(); }
+            }
             a.menu_on = from.filter(|h| a.view(*h).is_some()).unwrap_or(a.strip);
             // The devices, then the add-ons' readings.
             let bar = a.bar_of(a.menu_on);
@@ -12011,6 +12038,21 @@ unsafe fn show_menu_once(
         .unwrap_or_default();
         let devices = Rc::new(devices);
         let off = Rc::new(off);
+        // The clicked taskbar widget's add-on rows and lock share the ordinary menu.
+        let taskbar_target = if panel.is_none() && !float::has_menu_target() {
+            from.filter(|h| with_app(|a| a.view(*h).is_some()).unwrap_or(false))
+        } else { None };
+        let taskbar_rows = Rc::new(taskbar_target.and_then(|h| with_app(|a| {
+            let slot = a.sensor_kinds.get(&(h.0 as isize)).copied().or_else(|| {
+                let mut at = origin;
+                if !ScreenToClient(h, &mut at).as_bool() { return None; }
+                let pos = if a.strip_vertical(h) { at.y } else { at.x };
+                let hit = a.view(h)?.hits.iter().find(|hit| pos >= hit.0 && pos < hit.1)?;
+                a.strip_device(h, hit.2).map(|d| drawn::slot_of(&d))
+            });
+            slot.map(|s| drawn::menu_of(std::iter::once(s))).unwrap_or_default()
+        })).unwrap_or_default());
+        let menu_rows = Rc::clone(&taskbar_rows);
         let menu_devices = Rc::clone(&devices);
         let menu_off = Rc::clone(&off);
         let populate = Rc::new(move |menu: HMENU, icons: &mut ui::MenuIcons| {
@@ -12024,6 +12066,18 @@ unsafe fn show_menu_once(
             ui::MenuIcons::check_or_icon(menu);
             // On a loose widget: its own rows first (lock, split, return, copy...).
             float::append_group_items(menu, icons);
+            if let Some(target) = taskbar_target {
+                for (i, (_, row)) in menu_rows.iter().take(ID_TASKBAR_ROW_END - ID_TASKBAR_ROW).enumerate() {
+                    let id = ID_TASKBAR_ROW + i;
+                    let _ = AppendMenuW(menu, MF_STRING | if row.on { MF_CHECKED } else { MF_UNCHECKED }, id, &windows::core::HSTRING::from(tr(&row.name)));
+                    icons.set(menu, id as u32, false, row.glyph);
+                }
+                if !menu_rows.is_empty() { let _ = AppendMenuW(menu, MF_SEPARATOR, 0, windows::core::PCWSTR::null()); }
+                let locked = with_app(|a| a.strip_locked(target)).unwrap_or(false);
+                let _ = AppendMenuW(menu, MF_STRING | if locked { MF_CHECKED } else { MF_UNCHECKED }, ID_TASKBAR_LOCK, &windows::core::HSTRING::from(tr("Lock position")));
+                icons.set(menu, ID_TASKBAR_LOCK as u32, false, ui::glyph::LOCK);
+                let _ = AppendMenuW(menu, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
+            }
             // The dashboard at once (it opens on the first device; the others are a click away).
             let _ = AppendMenuW(menu, MF_STRING, ID_DASHBOARD, &windows::core::HSTRING::from(tr("Dashboard...")));
             icons.set(menu, ID_DASHBOARD as u32, false, ui::glyph::DASHBOARD);
@@ -12586,7 +12640,27 @@ unsafe fn show_menu_once(
         });
         let command_devices = Rc::clone(&devices);
         let command_off = Rc::clone(&off);
+        let command_rows = Rc::clone(&taskbar_rows);
         let run_command = Rc::new(move |cmd, entries: &MenuEntries| {
+            if (ID_TASKBAR_ROW..ID_TASKBAR_ROW_END).contains(&cmd) {
+                if let Some(row) = command_rows.get(cmd - ID_TASKBAR_ROW) { drawn::chosen(row); }
+                return;
+            }
+            if cmd == ID_TASKBAR_LOCK {
+                if let Some(target) = taskbar_target {
+                    with_app(|a| {
+                        if let Some(id) = sections::owner(a, target) {
+                            let locked = sections::locked(&id);
+                            let _ = batteryhub::addons::store::set(&id, "Lock", if locked { "0" } else { "1" });
+                        } else {
+                            a.lock_order = !a.lock_order;
+                            save_dword("LockDeviceOrder", a.lock_order as u32);
+                            settings::ORDER_LOCKED.store(a.lock_order, std::sync::atomic::Ordering::Relaxed);
+                        }
+                    });
+                }
+                return;
+            }
             let devices = command_devices.as_slice();
             let off = command_off.as_slice();
             let MenuEntries { target, look: _, mirroring, offset, offset_y, others, languages, default_previews } = entries;
@@ -13203,8 +13277,14 @@ unsafe fn show_menu_once(
                     Some(refreshed)
                 }
             });
+            let bounds = taskbar_target.and_then(|_| {
+                let mut rect = RECT::default();
+                let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+                (GetWindowRect(bar, &mut rect).is_ok() && GetMonitorInfoW(MonitorFromWindow(bar, MONITOR_DEFAULTTONEAREST), &mut info).as_bool())
+                    .then_some((rect, info.rcMonitor))
+            });
             let started = Instant::now();
-            let (mut cmd, mut reopen, input) = menu_session::track(menu, owner, origin, bookmark, update.clone());
+            let (mut cmd, mut reopen, input) = menu_session::track(menu, owner, origin, bounds, bookmark, update.clone());
             let elapsed = started.elapsed();
             let retry = reopen.is_none() && retry_game_menu(over_game, false, cmd, elapsed, input);
             if over_game {
@@ -13214,7 +13294,7 @@ unsafe fn show_menu_once(
                 // Do not call after_menu between attempts: it would reopen the hover card.
                 foreground = take_foreground(main);
                 let started = Instant::now();
-                (cmd, reopen, _) = menu_session::track(menu, owner, origin, None, update);
+                (cmd, reopen, _) = menu_session::track(menu, owner, origin, bounds, None, update);
                 batteryhub::applog::info("menu", &format!("game path=retry foreground={foreground} duration_ms={} reopened=false", started.elapsed().as_millis()));
             }
             let bookmark = reopen.or_else(|| {
@@ -13228,7 +13308,7 @@ unsafe fn show_menu_once(
                 drop(guard.take());
                 with_app(|a| {
                     a.hide_tip();
-                    a.after_menu();
+                    if resume_hover_after_menu(over_game, MENU_WANTED.load(std::sync::atomic::Ordering::SeqCst) != 0) { a.after_menu(); }
                 });
             }
             // The widgets do not move under an open menu (see `place`). Between this menu and the
@@ -15129,16 +15209,19 @@ extern "system" fn strip_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> L
                 });
                 LRESULT(0)
             }
+            WM_OPEN_QUEUED_MENU => {
+                MENU_REOPEN_POSTED.store(false, std::sync::atomic::Ordering::SeqCst);
+                show_menu(Some(hwnd));
+                LRESULT(0)
+            }
             WM_RBUTTONUP => {
+                if MENU_REOPEN_POSTED.load(std::sync::atomic::Ordering::SeqCst) { return LRESULT(0); }
                 // Right-click while moving: back to where it was.
                 if with_app(|a| a.moving.is_some()).unwrap_or(false) {
                     with_app(|a| a.end_move(false));
                     return LRESULT(0);
                 }
                 with_app(|a| a.end_drag());
-                if with_app(|a| a.sensor_kinds.get(&(hwnd.0 as isize)).is_some_and(|s| drawn::draws(s))) == Some(true) && float::drawn_menu(hwnd) {
-                    return LRESULT(0);
-                }
                 show_menu(Some(hwnd));
                 LRESULT(0)
             }
@@ -16862,6 +16945,59 @@ mod tests {
         assert!(!menu_cover_candidate(true, true, false, false, true, false));
         assert!(!menu_cover_candidate(true, false, true, false, true, false));
         assert!(!menu_cover_candidate(true, false, false, true, true, false));
+    }
+
+    #[test]
+    fn a_menu_blocks_card_and_tooltip() {
+        assert!(popup_allowed(false));
+        assert!(!popup_allowed(true));
+    }
+
+    #[test]
+    fn taskbar_position_lock_blocks_drag_start() {
+        let mut app = App { lock_order: true, ..Default::default() };
+        let strip = HWND::default();
+        assert!(app.strip_locked(strip));
+        app.start_drag(strip, 0, 0);
+        assert!(app.pull.is_none() && app.drag.is_none());
+        app.lock_order = false;
+        assert!(!app.strip_locked(strip));
+    }
+
+    #[test]
+    fn queued_right_clicks_coalesce_into_one_non_mouse_message() {
+        unsafe {
+            let first = CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), None, WS_POPUP, 0, 0, 0, 0, None, None, None, None).unwrap();
+            let second = CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), None, WS_POPUP, 0, 0, 0, 0, None, None, None, None).unwrap();
+            let guard = MenuGuard::enter().expect("no other menu in this test");
+            menu_later(first);
+            menu_later(first);
+            menu_later(second);
+            let last = MENU_WANTED.load(std::sync::atomic::Ordering::SeqCst);
+            drop(guard);
+            menu_wanted_now();
+            let queued = MENU_REOPEN_POSTED.load(std::sync::atomic::Ordering::SeqCst);
+            let mut msg = MSG::default();
+            let got = PeekMessageW(&mut msg, Some(second), WM_OPEN_QUEUED_MENU, WM_OPEN_QUEUED_MENU, PM_REMOVE).as_bool();
+            let mut duplicate = MSG::default();
+            let again = PeekMessageW(&mut duplicate, Some(second), WM_OPEN_QUEUED_MENU, WM_OPEN_QUEUED_MENU, PM_REMOVE).as_bool();
+            let mut release = MSG::default();
+            let synthetic_release = PeekMessageW(&mut release, Some(second), WM_RBUTTONUP, WM_RBUTTONUP, PM_REMOVE).as_bool();
+            MENU_REOPEN_POSTED.store(false, std::sync::atomic::Ordering::SeqCst);
+            let _ = DestroyWindow(first);
+            let _ = DestroyWindow(second);
+            assert_eq!(last, second.0 as isize);
+            assert!(queued && got && !again && !synthetic_release);
+            assert_eq!(msg.message, WM_OPEN_QUEUED_MENU);
+        }
+    }
+
+    #[test]
+    fn menu_hover_rearms_only_when_no_game_or_queued_menu() {
+        assert!(resume_hover_after_menu(false, false));
+        assert!(!resume_hover_after_menu(true, false));
+        assert!(!resume_hover_after_menu(false, true));
+        assert!(!resume_hover_after_menu(true, true));
     }
 
     #[test]

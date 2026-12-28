@@ -274,9 +274,24 @@ unsafe extern "system" fn filter_menu_input(code: i32, wparam: WPARAM, lparam: L
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
 }
 
+/// Anchor at the inner edge of the taskbar; Windows keeps the popup outside rcExclude.
+fn taskbar_anchor(origin: POINT, bar: RECT, monitor: RECT) -> (POINT, TRACK_POPUP_MENU_FLAGS) {
+    if bar.right - bar.left >= bar.bottom - bar.top {
+        if (bar.top - monitor.top).abs() <= (monitor.bottom - bar.bottom).abs() {
+            (POINT { x: origin.x, y: bar.bottom }, TPM_TOPALIGN)
+        } else {
+            (POINT { x: origin.x, y: bar.top }, TPM_BOTTOMALIGN)
+        }
+    } else if (bar.left - monitor.left).abs() <= (monitor.right - bar.right).abs() {
+        (POINT { x: bar.right, y: origin.y }, TPM_LEFTALIGN | TPM_TOPALIGN)
+    } else {
+        (POINT { x: bar.left, y: origin.y }, TPM_RIGHTALIGN | TPM_TOPALIGN)
+    }
+}
+
 /// The first display follows the mouse. A restored popup opens without a second fade and
 /// uses WM_MENUCHAR's documented MNC_SELECT reply to follow its saved path.
-pub fn track(menu: HMENU, owner: HWND, origin: POINT, bookmark: Option<Bookmark>, update: Rc<UpdateMenu>) -> (usize, Option<Bookmark>, bool) {
+pub fn track(menu: HMENU, owner: HWND, origin: POINT, bounds: Option<(RECT, RECT)>, bookmark: Option<Bookmark>, update: Rc<UpdateMenu>) -> (usize, Option<Bookmark>, bool) {
     PRESSED.set(false);
     let restoring = bookmark.is_some();
     RESTORE.with(|slot| {
@@ -287,7 +302,8 @@ pub fn track(menu: HMENU, owner: HWND, origin: POINT, bookmark: Option<Bookmark>
             command: bookmark.command,
         }));
     });
-    let mut flags = TPM_RETURNCMD | TPM_LEFTBUTTON | TPM_BOTTOMALIGN;
+    let (anchor, align) = bounds.map_or((origin, TPM_BOTTOMALIGN), |(bar, monitor)| taskbar_anchor(origin, bar, monitor));
+    let mut flags = TPM_RETURNCMD | TPM_LEFTBUTTON | align;
     if restoring {
         flags |= TPM_NOANIMATION;
     }
@@ -295,7 +311,8 @@ pub fn track(menu: HMENU, owner: HWND, origin: POINT, bookmark: Option<Bookmark>
     if hook.is_some() {
         LIVE_MENU.replace(Some(LiveMenu { owner, update, opened: vec![menu], selection: None, reopen: None, deferred: false }));
     }
-    let cmd = unsafe { TrackPopupMenu(menu, flags, origin.x, origin.y, None, owner, None) };
+    let params = bounds.map(|(bar, _)| TPMPARAMS { cbSize: std::mem::size_of::<TPMPARAMS>() as u32, rcExclude: bar });
+    let cmd = unsafe { TrackPopupMenuEx(menu, flags.0, anchor.x, anchor.y, owner, params.as_ref().map(|p| p as *const _)) };
     CheckFade::take();
     let reopen = LIVE_MENU.take().and_then(|live| live.reopen);
     if let Some(hook) = hook {
@@ -305,15 +322,6 @@ pub fn track(menu: HMENU, owner: HWND, origin: POINT, bookmark: Option<Bookmark>
         slot.replace(None);
     });
     (cmd.0 as usize, reopen, hook.is_none() || PRESSED.get())
-}
-
-/// Track an add-on menu with the same thread-local input observation as the main menu.
-pub fn track_simple(menu: HMENU, owner: HWND, origin: POINT) -> (usize, bool) {
-    PRESSED.set(false);
-    let hook = unsafe { SetWindowsHookExW(WH_MSGFILTER, Some(filter_menu_input), None, GetCurrentThreadId()) }.ok();
-    let cmd = unsafe { TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, origin.x, origin.y, None, owner, None) };
-    if let Some(h) = hook { let _ = unsafe { UnhookWindowsHookEx(h) }; }
-    (cmd.0 as usize, hook.is_none() || PRESSED.get())
 }
 
 pub fn popup_opened(owner: HWND, wparam: WPARAM) {
@@ -391,6 +399,49 @@ mod tests {
             assert!(Bookmark::for_submenu(root, 1).is_none());
             assert!(Bookmark::for_submenu(root, 999).is_none());
             DestroyMenu(root).unwrap();
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn menu_anchor_stays_on_the_inner_side_of_each_taskbar() {
+    let screen = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
+    let p = POINT { x: 900, y: 500 };
+    for (bar, x, y, flag) in [
+        (RECT { left: 0, top: 1040, right: 1920, bottom: 1080 }, 900, 1040, TPM_BOTTOMALIGN),
+        (RECT { left: 0, top: 0, right: 1920, bottom: 40 }, 900, 40, TPM_TOPALIGN),
+        (RECT { left: 0, top: 0, right: 40, bottom: 1080 }, 40, 500, TPM_LEFTALIGN | TPM_TOPALIGN),
+        (RECT { left: 1880, top: 0, right: 1920, bottom: 1080 }, 1880, 500, TPM_RIGHTALIGN | TPM_TOPALIGN),
+    ] {
+        let (point, actual) = taskbar_anchor(p, bar, screen);
+        assert_eq!((point.x, point.y, actual.0), (x, y, flag.0));
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn anchored_menu_rectangles_stay_off_taskbars_at_common_scales() {
+    let screen = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
+    for scale in [1.0_f32, 1.25, 1.5, 2.0] {
+        let thick = (40.0 * scale) as i32;
+        let width = (260.0 * scale) as i32;
+        let height = (300.0 * scale) as i32;
+        for (bar, side) in [
+            (RECT { left: 0, top: 1080-thick, right: 1920, bottom: 1080 }, 0),
+            (RECT { left: 0, top: 0, right: 1920, bottom: thick }, 1),
+            (RECT { left: 0, top: 0, right: thick, bottom: 1080 }, 2),
+            (RECT { left: 1920-thick, top: 0, right: 1920, bottom: 1080 }, 3),
+        ] {
+            let (p, flags) = taskbar_anchor(POINT { x: 900, y: 200 }, bar, screen);
+            let rect = match side {
+                0 => { assert_eq!(flags.0, TPM_BOTTOMALIGN.0); RECT { left: p.x, top: p.y-height, right: p.x+width, bottom: p.y } },
+                1 => { assert_eq!(flags.0, TPM_TOPALIGN.0); RECT { left: p.x, top: p.y, right: p.x+width, bottom: p.y+height } },
+                2 => { assert_eq!(flags.0, TPM_LEFTALIGN.0); RECT { left: p.x, top: p.y, right: p.x+width, bottom: p.y+height } },
+                _ => { assert_eq!(flags.0, TPM_RIGHTALIGN.0); RECT { left: p.x-width, top: p.y, right: p.x, bottom: p.y+height } },
+            };
+            assert!(rect.left >= screen.left && rect.right <= screen.right && rect.top >= screen.top && rect.bottom <= screen.bottom);
+            assert!(rect.right <= bar.left || rect.left >= bar.right || rect.bottom <= bar.top || rect.top >= bar.bottom);
         }
     }
 }
