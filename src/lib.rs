@@ -28,6 +28,8 @@ pub mod report;
 pub mod report_window;
 pub mod settings;
 pub mod stats;
+#[cfg(test)]
+mod test_registry;
 pub mod tray_probe;
 pub mod ui;
 pub mod window_results;
