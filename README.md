@@ -17,9 +17,6 @@ No more dead mouse in the middle of a game.
 <a href="https://trendshift.io/repositories/375846"><img src="https://trendshift.io/api/badge/trendshift/repositories/375846/daily?language=Rust&amp;theme=dark" width="250" height="55" alt="Trendshift: #9 Rust repository of the day"></a><br>
 <sub>Trendshift, Rust: <a href="https://trendshift.io/repositories/375846">#9 of the day</a> on 1 December 2026 · <a href="https://trendshift.io/weekly/2026/49?language=Rust">#22 of the week</a> in week 49 of 2026</sub>
 
-<a href="https://youtu.be/PNVMvNpPEqY"><img src="res/video.jpg" width="820" alt="A mouse at 3%, never again: the levels of a mouse, a headset, a keyboard, a controller and earbuds on the taskbar"></a><br>
-<sub><a href="https://youtu.be/PNVMvNpPEqY">▶ Watch the video</a></sub>
-
 </div>
 
 ## What it does
@@ -112,24 +109,35 @@ If you use BatteryHub, an honest review or a like on [AlternativeTo](https://alt
 
 | For everyone | For developers |
 |:---|:---|
-| [Guide: every feature and setting](docs/GUIDE.md) | [Write an add-on](docs/ADDONS.md) |
+| [**Guide: every feature and setting**](docs/GUIDE.md) | [Write an add-on](docs/ADDONS.md) |
 | [Install, update, uninstall](docs/GUIDE.md#setup-install--update--uninstall) | [Build from source, tests, JSON output](docs/BUILDING.md) |
 | [Add or fix a language](docs/TRANSLATIONS.md) | [Memory and CPU measurements](docs/PERFORMANCE.md) |
 | [Report a problem](../../issues/new) | [What changed in each version](RELEASE_NOTES.md) |
 
 ## Authors
 
-<table align="center">
-<tr>
-<td align="center" width="190"><a href="https://github.com/ferloom"><img src="https://github.com/ferloom.png?size=96" width="64" height="64" alt="ferloom"><br><b>ferloom</b></a><br><sub>Main creator and developer</sub></td>
-<td align="center" width="190"><a href="https://github.com/s1xrr"><img src="https://github.com/s1xrr.png?size=96" width="64" height="64" alt="s1xrr"><br><b>s1xrr</b></a><br><sub>UI creator, helps develop device support</sub></td>
-<td align="center" width="190"><a href="https://github.com/ner0nch"><img src="https://github.com/ner0nch.png?size=96" width="64" height="64" alt="ner0nch"><br><b>ner0nch</b></a><br><sub>UI creator, helps develop device support</sub></td>
-<td align="center" width="190"><b>Claude</b><br><sub>AI developer (Anthropic)</sub></td>
-</tr>
-<tr>
-<td align="center" colspan="4"><a href="https://github.com/KimberlyWay"><img src="https://github.com/KimberlyWay.png?size=96" width="64" height="64" alt="KimberlyWay"><br><b>KimberlyWay</b></a><br><sub>Author of the Ping add-on</sub></td>
-</tr>
+<table align="center" width="100%">
+  <tr>
+    <td align="center" valign="top" width="25%">
+      <a href="https://github.com/ferloom"><img src="https://github.com/ferloom.png?size=96" width="64" height="64" alt="ferloom"><br><b>ferloom</b></a><br>
+      <sub>Main creator and developer</sub>
+    </td>
+    <td align="center" valign="top" width="25%">
+      <a href="https://github.com/s1xrr"><img src="https://github.com/s1xrr.png?size=96" width="64" height="64" alt="s1xrr"><br><b>s1xrr</b></a><br>
+      <sub>UI creator, helps develop device support</sub>
+    </td>
+    <td align="center" valign="top" width="25%">
+      <a href="https://github.com/ner0nch"><img src="https://github.com/ner0nch.png?size=96" width="64" height="64" alt="ner0nch"><br><b>ner0nch</b></a><br>
+      <sub>UI creator, helps develop device support</sub>
+    </td>
+    <td align="center" valign="top" width="25%">
+      <a href="https://github.com/KimberlyWay"><img src="https://github.com/KimberlyWay.png?size=96" width="64" height="64" alt="KimberlyWay"><br><b>KimberlyWay</b></a><br>
+      <sub>Author of the Ping add-on</sub>
+    </td>
+  </tr>
 </table>
+
+<p align="center"><b>Claude</b> · AI developer (Anthropic)</p>
 
 <a id="contributors"></a>
 
