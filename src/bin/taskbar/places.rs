@@ -7,10 +7,12 @@ use batteryhub::util::{reg_get_dword, reg_get_string};
 const SIDE: &str = "WidgetLeft";
 const ADDON: &str = "Addon";
 const AWAY: &str = "AwayWidgets";
-const NUMBERS: [&str; 5] = [SIDE, "TaskbarOffset", "TaskbarOffsetY", "WidgetFreeX", "WidgetDock"];
+/// How wide the widget was when its place was saved.
+pub(super) const WIDTH: &str = "WidgetWidth";
+const NUMBERS: [&str; 6] = [SIDE, "TaskbarOffset", "TaskbarOffsetY", "WidgetFreeX", "WidgetDock", WIDTH];
 
 /// Keeps a place; `values` in the order of `NUMBERS`.
-pub(super) fn save(key: &str, values: [u32; 5], addon: Option<&str>) {
+pub(super) fn save(key: &str, values: [u32; 6], addon: Option<&str>) {
     let Some(k) = install::create(HKCU, key) else { return };
     for (name, v) in NUMBERS.into_iter().zip(values) {
         k.set_dword(name, v);
@@ -81,7 +83,7 @@ fn a_place_is_kept_until_it_is_forgotten() {
     take_over(&load, "t-places", |n| Some(if n == "WidgetFreeX" { -47i32 as u32 } else { 4 }));
     take_over(&load, "t-places", |_| Some(9));
     assert_eq!((reg_get_dword(&load, "WidgetFreeX"), reg_get_dword(&load, SIDE)), (Some(-47i32 as u32), Some(4)));
-    save(&clock, [4, 0, 0, 153, 0], Some("u-places"));
+    save(&clock, [4, 0, 0, 153, 0, 44], Some("u-places"));
     assert_eq!(all(&root), [(load.clone(), Some("t-places".into())), (clock.clone(), Some("u-places".into()))]);
     // Switched off: only its width is noted. One without a place has none.
     went(&root, &load, 44);

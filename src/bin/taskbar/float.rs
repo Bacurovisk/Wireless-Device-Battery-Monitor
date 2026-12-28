@@ -780,8 +780,8 @@ fn move_on(a: &mut App, bar: HWND, key: &str, to: To) {
     let saved = a.free_xs(bar, &all);
     // One that only stands here for lack of room keeps its own place.
     let guests: Vec<HWND> = others.iter().filter(|o| a.stands_in(bar, o.0, o.1, o.2, &a.layout_of(o.0))).map(|o| o.0).collect();
-    for ((h, ..), (free_x, dock)) in all.into_iter().zip(saved).filter(|m| !guests.contains(&m.0.0)) {
-        a.note_layout(h, true, |l| (l.side, l.free_x, l.offset, l.dock) = (SIDE_FREE, free_x, 0, dock));
+    for ((h, ..), (free_x, dock, width)) in all.into_iter().zip(saved).filter(|m| !guests.contains(&m.0.0)) {
+        a.note_layout(h, true, |l| (l.side, l.free_x, l.offset, l.dock, l.width) = (SIDE_FREE, free_x, 0, dock, width));
     }
 }
 
@@ -1218,17 +1218,22 @@ fn close_gap(a: &mut App, strip: HWND, before: &[(HWND, i32, i32, Layout)]) {
     let mut spots: Vec<(HWND, i32, i32)> = others.iter().map(|f| (f.0, f.1, f.2)).collect();
     moved.iter().for_each(|&(i, x)| spots[i].1 = x);
     let saved = a.free_xs(bar, &spots);
-    for (i, _) in moved {
+    if moved.is_empty() {
+        return;
+    }
+    // All of them, or the places of a row would be for different widths.
+    for i in 0..spots.len() {
         if a.stands_in(bar, others[i].0, others[i].1, others[i].2, &others[i].3) {
             continue;
         }
-        a.note_layout(spots[i].0, true, |l| (l.side, l.free_x, l.dock) = (SIDE_FREE, saved[i].0, saved[i].1));
+        a.note_layout(spots[i].0, true, |l| (l.side, l.free_x, l.dock, l.width) = (SIDE_FREE, saved[i].0, saved[i].1, saved[i].2));
     }
 }
 
 /// One device's widget drawn on its own: pixels, width, height.
 fn device_picture(a: &mut App, key: &str) -> Option<(Vec<u32>, i32, i32)> {
-    let d = a.devices.get(key).map(|t| t.status.clone()).filter(|d| d.connected)?;
+    a.release_full(Instant::now());
+    let d = a.drawn_status(key).filter(|d| d.connected)?;
     let mut v = View::default();
     let target = a.bar_target(a.taskbar);
     let items = vec![Item { key: d.key.clone(), dev: Some(d), vis: Some(0), f: 1.0, p: 1.0 }];
@@ -1586,7 +1591,7 @@ fn slow_frame(h: isize, keys: &[String], next: u32, picture: std::time::Duration
 /// What the part `key` of a window shows, for its hover card.
 fn status_of(a: &App, key: &str) -> Option<DeviceStatus> {
     match key.strip_prefix("dev:") {
-        Some(device) => a.devices.get(device).map(|t| t.status.clone()).filter(|d| d.connected),
+        Some(device) => a.drawn_status(device).filter(|d| d.connected),
         None if key == "devices" => a.visible().first().cloned(),
         None if key == addon_host::KEY || drawn::draws(key) => None,
         None => a.sensor_list_of(strip_of(a, key)?).into_iter().next(),
@@ -2304,8 +2309,14 @@ fn landed(a: &mut App, keys: &[String], to: POINT) {
         // With those there already: beside them it is held by what they are.
         let mut spots: Vec<(HWND, i32, i32)> = a.widgets_on(bar).into_iter().filter(|m| m.0 != strip).collect();
         spots.push((strip, p.x.clamp(0, (end.x - w).max(0)), w));
-        let Some((free_x, dock)) = a.free_xs(bar, &spots).pop() else { continue };
-        a.note_layout(strip, true, |l| (l.side, l.free_x, l.dock) = (SIDE_FREE, free_x, dock));
+        let saved = a.free_xs(bar, &spots);
+        for ((h, x, wide), (free_x, dock, width)) in spots.into_iter().zip(saved) {
+            // Those there too, or the places of a row would be for different widths.
+            let lay = a.saved_layout_of(h);
+            if h == strip || lay.side == SIDE_FREE && !a.stands_in(bar, h, x, wide, &lay) {
+                a.note_layout(h, true, |l| (l.side, l.free_x, l.dock, l.width) = (SIDE_FREE, free_x, dock, width));
+            }
+        }
         p.x += w;
     }
     a.last_place = Default::default();
