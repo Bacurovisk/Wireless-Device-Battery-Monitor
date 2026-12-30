@@ -237,14 +237,14 @@ The website shows these lists with a search: **<https://batteryhub.dev/devices-l
 | Pulsar PRO Dongle, ZYWOO The Chosen X | `3710:5405`, `3710:7401` (as read by the original C++ BatteryHub 1.1.1; not tried on hardware here) |
 | MCHOSE K87 V3 | `3837:1015` (as read by the original C++ BatteryHub 1.1.1; not tried on hardware here) |
 | VGN V98 Pro V3, V87 V2, N75 V2, V108 | `258A:024F` / `258A:027F` / `258A:027B`, `391D:2A01` / `391D:2A02` (as read by the original C++ BatteryHub 1.1.1; not tried on hardware here) |
-| Solakaka | SM809 Pro on its receiver (`04F3:026F`) or cable (`04F3:026E`) | The level the mouse pushes; ported from the original C++ BatteryHub, untested here |
-| Glorious | Model I 2 Wireless (`093A:821D`, cable `093A:821A`) | The level the receiver pushes; ported, untested here |
-| MSI | Clutch GM41 Lightweight Wireless (`0DB0:0D4C`, cable `0DB0:0D4B`) | Approximate level from the mouse's own reports while it moves; ported, untested here |
-| I-CHIP | Wireless keyboards on the `056D:C077` dongle (Yunzii B87, MageGee Light87) | One battery query; ported, untested here |
-| 8BitDo | Retro 87 keyboard (`2DC8:2028` cable, `2DC8:202E` receiver), Pro 3 (`2DC8:6009`) | Vendor query / gamepad report; ported, untested here |
-| ROCCAT | Kone XP Air (`1E7D:2CB6`, cable `1E7D:2CB2`) | Vendor battery report; ported, untested here |
-| GameSir | Cyclone 3 and N3S (`3537:10ED`, `10EF`, `10E8`, `10E9`), Nova Vision cable (`3537:1141`), T3XS (`3537:105A`, `10BE`), Nova (`3537:100F`, `1040`) | Vendor status request; ported, untested here |
-| More from the original | CHERRY MX-LP 2.1 (`046A:01B7`, `01B2`), ATK V100 (`373B:305F`), JBL Quantum 910 (`0ECB:2088`), MCHOSE V9 Turbo Headset (`3837:6009`), WAIZOWL OGM (`1915:0727`), Keychron BM25 (`3434:D062`), Xenta mouse (`1D57:FA61`) | Added to the existing drivers; untested here |
+| Solakaka | SM809 Pro on its receiver (`04F3:026F`) or cable (`04F3:026E`). The level the mouse pushes; ported from the original C++ BatteryHub, untested here |
+| Glorious | Model I 2 Wireless (`093A:821D`, cable `093A:821A`). The level the receiver pushes; ported, untested here |
+| MSI | Clutch GM41 Lightweight Wireless (`0DB0:0D4C`, cable `0DB0:0D4B`). Approximate level from the mouse's own reports while it moves; ported, untested here |
+| I-CHIP | Wireless keyboards on the `056D:C077` dongle (Yunzii B87, MageGee Light87). One battery query; ported, untested here |
+| 8BitDo | Retro 87 keyboard (`2DC8:2028` cable, `2DC8:202E` receiver), Pro 3 (`2DC8:6009`). Vendor query / gamepad report; ported, untested here |
+| ROCCAT | Kone XP Air (`1E7D:2CB6`, cable `1E7D:2CB2`). Vendor battery report; ported, untested here |
+| GameSir | Cyclone 3 and N3S (`3537:10ED`, `10EF`, `10E8`, `10E9`), Nova Vision cable (`3537:1141`), T3XS (`3537:105A`, `10BE`), Nova (`3537:100F`, `1040`). Vendor status request; ported, untested here |
+| More from the original | CHERRY MX-LP 2.1 (`046A:01B7`, `01B2`), ATK V100 (`373B:305F`), JBL Quantum 910 (`0ECB:2088`), MCHOSE V9 Turbo Headset (`3837:6009`), WAIZOWL OGM (`1915:0727`), Keychron BM25 (`3434:D062`), Xenta mouse (`1D57:FA61`). Added to the existing drivers; untested here |
 | Phones with Microsoft Phone Link | The level and charging state from Phone Link's own card, for a connected Bluetooth phone (any Windows language; charging is shown only on Simplified Chinese and English Windows); contributed by [whytomato](https://github.com/whytomato) in [#864](../../pull/864) |
 | Xbox Wireless Headset | Over the Xbox Wireless Adapter (`045E:02E6` / `045E:02FE`), from Windows' own GameInput, or else the coarse level (low / medium / full) from the headset's status message on Windows' GIP interface (`\.\XboxGIP`; message layout as in the [xone](https://github.com/medusalix/xone) Linux driver, matched to a capture); not tried on a headset here, [#721](../../issues/721) |
 | ASTRO A50 Gen 3 / Gen 4 (Xbox), A20 | `9886:002D` / `9886:002A`, `9886:0015` / `9886:0014` / `9886:0018` / `9886:001D` / `9886:0026`, `9886:0037` / `9886:0038` / `9886:0039` / `9886:0043` / `9886:0044` / `9886:0045` (as read by the original C++ BatteryHub 1.1.1; not tried on hardware here) |
@@ -476,7 +476,7 @@ Devices that were requested but cannot be supported for now, and why. Most of th
 | NUBWO NKB108 | `046D:C232` | Only a keyboard collection, no vendor channel | [#540](../../issues/540) |
 | Zifriend H61K Pro | `3151:6000` | No documented battery protocol; commands are not guessed | [#477](../../issues/477) |
 | "Gaming Keyboard" | `258A:0049` | No documented battery protocol; commands are not guessed | [#482](../../issues/482) |
-| 8BitDo Ultimate 3-mode for Xbox | `2DC8:200F` | In this mode Windows sees only an Xbox controller interface with no HID collection, and no battery read for it is known; commands are not guessed |
+| 8BitDo Ultimate 3-mode for Xbox | `2DC8:200F` | In this mode Windows sees only an Xbox controller interface with no HID collection, and no battery read for it is known; commands are not guessed | — |
 | 8BitDo controller | `2DC8:3012` | No documented battery protocol; commands are not guessed | [#486](../../issues/486) |
 | Lenovo Wireless Mouse | `17EF:60FF` | No documented battery protocol; commands are not guessed | [#490](../../issues/490) |
 | AULA S609 | `10D6:DD00` | An Actions-chip dongle without a documented battery query; commands are not guessed | [#500](../../issues/500) |
